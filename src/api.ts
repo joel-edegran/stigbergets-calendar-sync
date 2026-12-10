@@ -1,5 +1,24 @@
 import { CONFIG, getApiKey_ } from './config';
 
+const PREFERRED_IMAGE_EXTENSION = 'png';
+const FALLBACK_IMAGE_SIZE = '800';
+const SYSTEMBOLAGET_PRODUCT_IMAGE_CDN = 'https://product-cdn.systembolaget.se/productimages';
+const HTTP_STATUS_OK = 200;
+const HTTP_STATUS_REDIRECT = 300;
+const HTTP_STATUS_TOO_MANY_REQUESTS = 429;
+const HTTP_STATUS_SERVER_ERROR = 500;
+const MAX_FETCH_ATTEMPTS = 4;
+const RETRY_BACKOFF_MS = 2000;
+const LOG_BODY_LIMIT = 5000;
+const LOG_JSON_LIMIT = 10000;
+const USER_AGENT = 'Mozilla/5.0';
+
+interface ProductImageModule {
+  productId?: string;
+  sizes?: string;
+  extensions?: string;
+}
+
 export interface SystembolagetProduct {
   productNumber?: string;
   productNumberShort?: string;
@@ -34,12 +53,95 @@ export interface SystembolagetProduct {
   productUrl?: string;
   url?: string;
   productId?: string | number;
+  images?: Array<{ imageUrl?: string; url?: string; filePath?: string; fileType?: string }>;
+  imageModules?: ProductImageModule;
   [key: string]: any;
 }
 
-export function fetchProductPage_(page: number, extraParams?: Record<string, string | number>): any {
+export function isHttpSuccess_(statusCode: number): boolean {
+  return statusCode >= HTTP_STATUS_OK && statusCode < HTTP_STATUS_REDIRECT;
+}
+
+function isRetryableStatus_(statusCode: number): boolean {
+  return statusCode === HTTP_STATUS_TOO_MANY_REQUESTS || statusCode >= HTTP_STATUS_SERVER_ERROR;
+}
+
+function getFirstImage_(
+  product: SystembolagetProduct
+): { imageUrl?: string; url?: string; filePath?: string; fileType?: string } | null {
+  if (!Array.isArray(product.images) || product.images.length === 0) return null;
+  return product.images[0];
+}
+
+function getHighestImageSize_(sizesField?: string): string {
+  if (!sizesField) return FALLBACK_IMAGE_SIZE;
+
+  const positiveSizes = String(sizesField)
+    .split(';')
+    .map((part) => Number(part.trim()))
+    .filter((size) => Number.isFinite(size) && size > 0);
+
+  if (!positiveSizes.length) return FALLBACK_IMAGE_SIZE;
+  return String(Math.max(...positiveSizes));
+}
+
+function resolveBaseImageUrl_(product: SystembolagetProduct): string {
+  const firstImage = getFirstImage_(product);
+  const directBaseUrl = firstNonEmpty_(
+    firstImage?.imageUrl,
+    firstImage?.url,
+    firstImage?.filePath,
+    product.imageUrl,
+    product.ImageUrl
+  );
+
+  if (directBaseUrl) return directBaseUrl.replace(/\/+$/, '');
+
+  const imageProductId = firstNonEmpty_(product.imageModules?.productId, product.productId, product.ProductId);
+  if (!imageProductId) return '';
+
+  return `${SYSTEMBOLAGET_PRODUCT_IMAGE_CDN}/${imageProductId}/${imageProductId}`;
+}
+
+export function getProductImageExtension_(product: SystembolagetProduct): string {
+  const availableExtensions = String(product.imageModules?.extensions || '')
+    .split(';')
+    .map((ext) => ext.trim().toLowerCase().replace(/^\.+/, ''))
+    .filter(Boolean);
+
+  if (availableExtensions.includes(PREFERRED_IMAGE_EXTENSION)) {
+    return PREFERRED_IMAGE_EXTENSION;
+  }
+
+  if (availableExtensions.length > 0) {
+    return availableExtensions[0];
+  }
+
+  const firstImage = getFirstImage_(product);
+  return firstNonEmpty_(firstImage?.fileType, product.imageFileType, PREFERRED_IMAGE_EXTENSION)
+    .toLowerCase()
+    .replace(/^\.+/, '');
+}
+
+export function getProductImageUrl_(product: SystembolagetProduct): string {
+  const baseUrl = resolveBaseImageUrl_(product);
+  if (!baseUrl) return '';
+
+  const hasFileExtension = /\.[a-z0-9]+$/i.test(baseUrl);
+  if (hasFileExtension) return baseUrl;
+
+  const highestSize = getHighestImageSize_(product.imageModules?.sizes);
+  const extension = getProductImageExtension_(product);
+  return `${baseUrl}_${highestSize}.${extension}`;
+}
+
+export function fetchProductPage_(
+  page: number,
+  extraParams?: Record<string, string | number>,
+  searchQuery: string = CONFIG.SEARCH_QUERY
+): any {
   const params: Record<string, string | number> = {
-    textQuery: CONFIG.SEARCH_QUERY,
+    textQuery: searchQuery,
     page: page,
     pageSize: CONFIG.PAGE_SIZE,
     sortBy: 'ProductLaunchDate',
@@ -58,32 +160,29 @@ export function fetchProductPage_(page: number, extraParams?: Record<string, str
     headers: {
       'Ocp-Apim-Subscription-Key': getApiKey_(),
       'Accept': 'application/json',
-      'User-Agent': 'Mozilla/5.0',
+      'User-Agent': USER_AGENT,
     },
   };
 
-  const maxAttempts = 4;
-  const backoffMultiplierMs = 2000;
-
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+  for (let attempt = 1; attempt <= MAX_FETCH_ATTEMPTS; attempt++) {
     const response = UrlFetchApp.fetch(url, options);
     const code = response.getResponseCode();
     const body = response.getContentText();
 
-    if (code >= 200 && code < 300) {
+    if (isHttpSuccess_(code)) {
       try {
         return JSON.parse(body);
-      } catch (error) {
-        throw new Error(`API response could not be parsed as JSON.\n\n${body.substring(0, 5000)}`);
+      } catch (_error) {
+        throw new Error(`API response could not be parsed as JSON.\n\n${body.substring(0, LOG_BODY_LIMIT)}`);
       }
     }
 
-    Logger.log(`API error HTTP ${code} (attempt ${attempt}/${maxAttempts})`);
-    if (code !== 429 && code < 500) {
-      throw new Error(`Systembolaget API returned HTTP ${code}:\n\n${body.substring(0, 5000)}`);
+    Logger.log(`API error HTTP ${code} (attempt ${attempt}/${MAX_FETCH_ATTEMPTS})`);
+    if (!isRetryableStatus_(code)) {
+      throw new Error(`Systembolaget API returned HTTP ${code}:\n\n${body.substring(0, LOG_BODY_LIMIT)}`);
     }
 
-    Utilities.sleep(attempt * backoffMultiplierMs);
+    Utilities.sleep(attempt * RETRY_BACKOFF_MS);
   }
 
   throw new Error('Systembolaget API could not be reached after multiple attempts.');
@@ -92,32 +191,38 @@ export function fetchProductPage_(page: number, extraParams?: Record<string, str
 export function extractProducts_(response: any): SystembolagetProduct[] {
   if (Array.isArray(response)) return response;
 
-  const productsList = response?.products || response?.ProductSearchResults || response?.data?.products || response?.data?.ProductSearchResults;
+  const productsList =
+    response?.products ||
+    response?.ProductSearchResults ||
+    response?.data?.products ||
+    response?.data?.ProductSearchResults;
   if (Array.isArray(productsList)) return productsList;
 
-  throw new Error(`No product list found in API response.\n\n${JSON.stringify(response, null, 2).substring(0, 10000)}`);
+  throw new Error(
+    `No product list found in API response.\n\n${JSON.stringify(response, null, 2).substring(0, LOG_JSON_LIMIT)}`
+  );
 }
 
-export function fetchAllProducts_(): SystembolagetProduct[] {
+export function fetchAllProducts_(searchQuery: string = CONFIG.SEARCH_QUERY): SystembolagetProduct[] {
   const allProducts: SystembolagetProduct[] = [];
-  const seen: Record<string, boolean> = {};
+  const seenProducts: Record<string, boolean> = {};
 
   for (let page = 1; page <= CONFIG.MAX_PAGES; page++) {
     Logger.log(`Fetching page ${page}...`);
-    const products = extractProducts_(fetchProductPage_(page));
+    const products = extractProducts_(fetchProductPage_(page, undefined, searchQuery));
     Logger.log(`Page ${page}: ${products.length} products`);
 
     if (!products.length) break;
 
     let newProductsCount = 0;
-    products.forEach((product) => {
-      const id = getProductNumber_(product) || String(product.productId || product.ProductId || '');
-      if (!id || seen[id]) return;
+    for (const product of products) {
+      const productId = getProductNumber_(product) || String(product.productId || product.ProductId || '');
+      if (!productId || seenProducts[productId]) continue;
 
-      seen[id] = true;
+      seenProducts[productId] = true;
       allProducts.push(product);
       newProductsCount++;
-    });
+    }
 
     if (newProductsCount === 0 || products.length < CONFIG.PAGE_SIZE) break;
   }
@@ -169,10 +274,11 @@ export function getProductNameThin_(product: SystembolagetProduct): string {
 }
 
 export function getLaunchDate_(product: SystembolagetProduct): Date | null {
-  const raw = product.productLaunchDate || product.ProductLaunchDate || product.productLaunch || product.ProductLaunch || null;
-  if (!raw) return null;
+  const rawDate =
+    product.productLaunchDate || product.ProductLaunchDate || product.productLaunch || product.ProductLaunch || null;
+  if (!rawDate) return null;
 
-  const date = new Date(raw);
+  const date = new Date(rawDate);
   if (isNaN(date.getTime())) return null;
 
   const timezone = Session.getScriptTimeZone();
@@ -188,9 +294,9 @@ export function formatDate_(date: Date | null): string {
   return Utilities.formatDate(date, Session.getScriptTimeZone(), 'yyyy-MM-dd');
 }
 
-export function firstNonEmpty_(...args: any[]): string {
-  for (let i = 0; i < args.length; i++) {
-    const value = args[i];
+export function firstNonEmpty_(...values: any[]): string {
+  for (let index = 0; index < values.length; index++) {
+    const value = values[index];
     if (value !== null && value !== undefined && String(value).trim() !== '') {
       return String(value).trim();
     }
