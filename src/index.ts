@@ -1,66 +1,80 @@
 import {
   CONFIG,
   WatchedEntityConfig,
-  validateConfig_,
+  getEntityDisplayName_,
   getNotificationEmail_,
   getWatchedEntities_,
   resolveWatchedEntity_,
+  validateConfig_,
 } from './config';
 import {
-  fetchAllProducts_,
-  extractProducts_,
-  fetchProductPage_,
-  isStigbergetProduct_,
-  getLaunchDate_,
-  getProductNumber_,
-  getProductName_,
-  getProducerName_,
-  getProductNameThin_,
-  getProductImageUrl_,
-  getProductImageExtension_,
-  formatDate_,
   SystembolagetProduct,
+  fetchAllProducts_,
+  fetchProductPage_,
+  formatDate_,
+  getLaunchDate_,
+  getProducerName_,
+  getProductImageExtension_,
+  getProductImageUrl_,
+  getProductNameThin_,
+  getProductName_,
+  getProductNumber_,
+  matchesSearchQueryProduct_,
 } from './api';
-import { getCalendar_, createMarker_, eventExists_, createCalendarEvent_, getCategory_ } from './calendar';
+import {
+  createCalendarEvent_,
+  createMarker_,
+  eventExists_,
+  getCalendar_,
+  getCategory_,
+} from './calendar';
 import { buildProductImageFileName_, uploadImageToDropbox_ } from './dropbox';
 
 const CLEAR_START_YEAR = 2015;
 const CLEAR_END_OFFSET_YEARS = 1;
 
-interface CreatedProductInfo {
+interface CreatedProductSummary {
+  entityLabel: string;
   entityFolder: string;
   name: string;
   productNumber: string;
   launchDate: Date;
 }
 
-function importStigbergetsDaily(): void {
+interface EntityImportResult {
+  createdProducts: CreatedProductSummary[];
+  existingCount: number;
+}
+
+function importReleasesDaily(): void {
   validateConfig_();
   const calendar = getCalendar_();
   const entity = resolveWatchedEntity_(CONFIG.DEFAULT_ENTITY_ID);
+  const displayName = getEntityDisplayName_(entity);
   const minDate = getMinLookbackDate_();
-  Logger.log(`API filter: launch date from ${formatDate_(minDate)} onwards.`);
 
-  const createdProducts = runDailyImportForEntity_(calendar, entity, minDate);
+  Logger.log(`API filter: launch date from ${formatDate_(minDate)} onwards.`);
+  const result = runDailyImportForEntity_(calendar, entity, minDate);
   sendNotificationEmail_(
-    `🍺 ${entity.folderName} Calendar: Daily Import Completed`,
-    createdProducts,
-    createdProducts.length,
-    0
+    `🍺 ${displayName} Calendar: Daily Import Completed`,
+    result.createdProducts,
+    result.createdProducts.length,
+    result.existingCount
   );
 }
 
-function importStigbergetsAll(): void {
+function importReleasesAll(): void {
   validateConfig_();
   const calendar = getCalendar_();
   const entity = resolveWatchedEntity_(CONFIG.DEFAULT_ENTITY_ID);
+  const displayName = getEntityDisplayName_(entity);
 
-  const createdProducts = runFullImportForEntity_(calendar, entity);
+  const result = runFullImportForEntity_(calendar, entity);
   sendNotificationEmail_(
-    `🍺 ${entity.folderName} Calendar: Full Import Completed`,
-    createdProducts,
-    createdProducts.length,
-    0
+    `🍺 ${displayName} Calendar: Full Import Completed`,
+    result.createdProducts,
+    result.createdProducts.length,
+    result.existingCount
   );
 }
 
@@ -68,44 +82,48 @@ function importAllWatchedEntitiesDaily(): void {
   validateConfig_();
   const calendar = getCalendar_();
   const minDate = getMinLookbackDate_();
-  Logger.log(`API filter: launch date from ${formatDate_(minDate)} onwards.`);
 
-  const allCreated: CreatedProductInfo[] = [];
+  Logger.log(`API filter: launch date from ${formatDate_(minDate)} onwards.`);
+  const allCreated: CreatedProductSummary[] = [];
+  let totalExisting = 0;
+
   for (const entity of getWatchedEntities_()) {
-    const createdForEntity = runDailyImportForEntity_(calendar, entity, minDate);
-    allCreated.push(...createdForEntity);
+    const result = runDailyImportForEntity_(calendar, entity, minDate);
+    allCreated.push(...result.createdProducts);
+    totalExisting += result.existingCount;
   }
 
   sendNotificationEmail_(
     '🍺 Release Calendar: Daily Import Completed',
     allCreated,
     allCreated.length,
-    0
+    totalExisting
   );
 }
 
 function importAllWatchedEntitiesFull(): void {
   validateConfig_();
   const calendar = getCalendar_();
+  const allCreated: CreatedProductSummary[] = [];
+  let totalExisting = 0;
 
-  const allCreated: CreatedProductInfo[] = [];
   for (const entity of getWatchedEntities_()) {
-    const createdForEntity = runFullImportForEntity_(calendar, entity);
-    allCreated.push(...createdForEntity);
+    const result = runFullImportForEntity_(calendar, entity);
+    allCreated.push(...result.createdProducts);
+    totalExisting += result.existingCount;
   }
 
   sendNotificationEmail_(
     '🍺 Release Calendar: Full Import Completed',
     allCreated,
     allCreated.length,
-    0
+    totalExisting
   );
 }
 
 function inspectApi(): void {
   validateConfig_();
-  const entity = resolveWatchedEntity_(CONFIG.DEFAULT_ENTITY_ID);
-  const response = fetchProductPage_(1, { pageSize: 1 }, entity.searchQuery);
+  const response = fetchProductPage_(1, { pageSize: 1 }, resolveWatchedEntity_(CONFIG.DEFAULT_ENTITY_ID).searchQuery);
   const products = extractProductsArray_(response);
   if (!products.length) {
     throw new Error(`No products found in API response:\n${JSON.stringify(response, null, 2)}`);
@@ -125,11 +143,13 @@ function inspectApi(): void {
   Logger.log(`Resolved image URL: ${getProductImageUrl_(products[0]) || '(none)'}`);
 }
 
-function testStigbergetFilter(): void {
+function testEntityFilter(): void {
   validateConfig_();
   const entity = resolveWatchedEntity_(CONFIG.DEFAULT_ENTITY_ID);
+  const displayName = getEntityDisplayName_(entity);
+
   Logger.log(CONFIG.LOG_SEPARATOR);
-  Logger.log(`TESTING ${entity.folderName.toUpperCase()} FILTER`);
+  Logger.log(`TESTING ${displayName.toUpperCase()} FILTER`);
   Logger.log(CONFIG.LOG_SEPARATOR);
 
   const products = fetchAllProducts_(entity.searchQuery);
@@ -145,14 +165,17 @@ function testStigbergetFilter(): void {
   }
 
   Logger.log('');
-  Logger.log(`Number of ${entity.folderName} matches: ${matches}`);
+  Logger.log(`Number of ${displayName} matches: ${matches}`);
 }
 
 function testImport(): void {
   validateConfig_();
   const entity = resolveWatchedEntity_(CONFIG.DEFAULT_ENTITY_ID);
+  const displayName = getEntityDisplayName_(entity);
+  const prefix = entity.eventPrefix || CONFIG.EVENT_PREFIX;
+
   Logger.log(CONFIG.LOG_SEPARATOR);
-  Logger.log(`TEST IMPORT (${entity.folderName})`);
+  Logger.log(`TEST IMPORT (${displayName})`);
   Logger.log(CONFIG.LOG_SEPARATOR);
 
   const products = fetchAllProducts_(entity.searchQuery);
@@ -160,7 +183,7 @@ function testImport(): void {
   sortProductsByLaunchDate_(matchedProducts);
 
   Logger.log(`Total fetched: ${products.length}`);
-  Logger.log(`${entity.folderName} products: ${matchedProducts.length}`);
+  Logger.log(`${displayName} products: ${matchedProducts.length}`);
   Logger.log('');
   Logger.log('PRODUCTS TO BE IMPORTED');
   Logger.log(CONFIG.LOG_SEPARATOR);
@@ -172,8 +195,8 @@ function testImport(): void {
     Logger.log('');
     Logger.log(CONFIG.LOG_SUB_SEPARATOR);
     Logger.log(`Launch: ${formatDate_(launchDate)}`);
-    Logger.log(`Title: ${CONFIG.EVENT_PREFIX}${getProductName_(product)}`);
-    Logger.log(`Producer: ${getProducerName_(product)}`);
+    Logger.log(`Title: ${prefix}${getProductName_(product)}`);
+    Logger.log(`Producer: ${getProducerName_(product) || displayName}`);
     Logger.log(`Product: ${getProductNameThin_(product)}`);
     Logger.log(`Category: ${getCategory_(product)}`);
     Logger.log(`Folder: ${entity.folderName}`);
@@ -204,14 +227,13 @@ function clearCalendar(): void {
 
   const events = calendar.getEvents(startDate, endDate);
   Logger.log(`Found ${events.length} events to delete.`);
-
   for (const event of events) {
     event.deleteEvent();
   }
   Logger.log('Calendar has been cleared.');
 }
 
-const logImageCandidateFields_ = (product: Record<string, any>): void => {
+const logImageCandidateFields_ = (product: SystembolagetProduct): void => {
   const matchingKeys = Object.keys(product)
     .filter((key) => /image|img|pic|photo|media|asset|url/i.test(key))
     .sort();
@@ -228,9 +250,7 @@ const logImageCandidateFields_ = (product: Record<string, any>): void => {
 };
 
 const matchesEntity_ = (product: SystembolagetProduct, entity: WatchedEntityConfig): boolean => {
-  if (entity.searchQuery.toLowerCase() === CONFIG.SEARCH_QUERY.toLowerCase()) {
-    return isStigbergetProduct_(product);
-  }
+  if (matchesSearchQueryProduct_(product, entity.searchQuery)) return true;
 
   const queryLower = entity.searchQuery.toLowerCase();
   const producer = String(getProducerName_(product) || '').toLowerCase();
@@ -250,7 +270,7 @@ const syncProductImage_ = (
   entity: WatchedEntityConfig,
   productNumber: string,
   productName: string,
-  launchDate: Date | null
+  launchDate: Date
 ): void => {
   if (!CONFIG.ENABLE_DROPBOX_UPLOAD) return;
 
@@ -260,12 +280,11 @@ const syncProductImage_ = (
     return;
   }
 
-  const producerName = getProducerName_(product) || entity.folderName;
-  const productNameThin = getProductNameThin_(product) || productName;
+  const displayName = getEntityDisplayName_(entity);
   const fileName = buildProductImageFileName_(
     launchDate,
-    producerName,
-    productNameThin,
+    getProducerName_(product) || displayName,
+    getProductNameThin_(product) || productName,
     imageUrl,
     getProductImageExtension_(product)
   );
@@ -282,10 +301,12 @@ const runDailyImportForEntity_ = (
   calendar: GoogleAppsScript.Calendar.Calendar,
   entity: WatchedEntityConfig,
   minDate: Date
-): CreatedProductInfo[] => {
+): EntityImportResult => {
+  const displayName = getEntityDisplayName_(entity);
   const minDateString = formatDate_(minDate);
+
   Logger.log(CONFIG.LOG_SEPARATOR);
-  Logger.log(`${entity.folderName.toUpperCase()} – DAILY IMPORT`);
+  Logger.log(`${displayName.toUpperCase()} – DAILY IMPORT`);
   Logger.log(CONFIG.LOG_SEPARATOR);
   Logger.log(`Search query: "${entity.searchQuery}" | Folder: ${entity.folderName}`);
 
@@ -293,14 +314,14 @@ const runDailyImportForEntity_ = (
   const recentEntityProducts = allProducts.filter(
     (product) => matchesEntity_(product, entity) && isOnOrAfterDate_(getLaunchDate_(product), minDate)
   );
-  Logger.log(`${entity.folderName} products: ${recentEntityProducts.length}`);
 
+  Logger.log(`${displayName} products: ${recentEntityProducts.length}`);
   sortProductsByLaunchDate_(recentEntityProducts);
 
   let created = 0;
   let existing = 0;
   let missingNumber = 0;
-  const createdProducts: CreatedProductInfo[] = [];
+  const createdProducts: CreatedProductSummary[] = [];
 
   for (const product of recentEntityProducts) {
     const launchDate = getLaunchDate_(product);
@@ -321,10 +342,12 @@ const runDailyImportForEntity_ = (
     }
 
     const productName = getProductName_(product);
-    createCalendarEvent_(calendar, product, launchDate);
+    createCalendarEvent_(calendar, product, launchDate, entity);
     syncProductImage_(product, entity, productNumber, productName, launchDate);
     created++;
+
     createdProducts.push({
+      entityLabel: displayName,
       entityFolder: entity.folderName,
       name: productName,
       productNumber,
@@ -333,7 +356,7 @@ const runDailyImportForEntity_ = (
   }
 
   logDailySummary_(
-    entity.folderName,
+    displayName,
     minDateString,
     allProducts.length,
     recentEntityProducts.length,
@@ -342,15 +365,20 @@ const runDailyImportForEntity_ = (
     missingNumber
   );
 
-  return createdProducts;
+  return {
+    createdProducts,
+    existingCount: existing,
+  };
 };
 
 const runFullImportForEntity_ = (
   calendar: GoogleAppsScript.Calendar.Calendar,
   entity: WatchedEntityConfig
-): CreatedProductInfo[] => {
+): EntityImportResult => {
+  const displayName = getEntityDisplayName_(entity);
+
   Logger.log(CONFIG.LOG_SEPARATOR);
-  Logger.log(`${entity.folderName.toUpperCase()} – FULL IMPORT`);
+  Logger.log(`${displayName.toUpperCase()} – FULL IMPORT`);
   Logger.log(CONFIG.LOG_SEPARATOR);
   Logger.log(`Search query: "${entity.searchQuery}" | Folder: ${entity.folderName}`);
   Logger.log('Fetching products from Systembolaget...');
@@ -359,7 +387,7 @@ const runFullImportForEntity_ = (
   Logger.log(`Products after pagination: ${products.length}`);
 
   const matchedProducts = products.filter((product) => matchesEntity_(product, entity));
-  Logger.log(`Products after ${entity.folderName} filter: ${matchedProducts.length}`);
+  Logger.log(`Products after ${displayName} filter: ${matchedProducts.length}`);
 
   sortProductsByLaunchDate_(matchedProducts);
 
@@ -367,7 +395,7 @@ const runFullImportForEntity_ = (
   let existing = 0;
   let missingDate = 0;
   let missingNumber = 0;
-  const createdProducts: CreatedProductInfo[] = [];
+  const createdProducts: CreatedProductSummary[] = [];
 
   for (const product of matchedProducts) {
     const launchDate = getLaunchDate_(product);
@@ -392,10 +420,12 @@ const runFullImportForEntity_ = (
     }
 
     const productName = getProductName_(product);
-    createCalendarEvent_(calendar, product, launchDate);
+    createCalendarEvent_(calendar, product, launchDate, entity);
     syncProductImage_(product, entity, productNumber, productName, launchDate);
     created++;
+
     createdProducts.push({
+      entityLabel: displayName,
       entityFolder: entity.folderName,
       name: productName,
       productNumber,
@@ -404,7 +434,7 @@ const runFullImportForEntity_ = (
   }
 
   logSummary_(
-    `${entity.folderName.toUpperCase()} – FULL IMPORT COMPLETED`,
+    `${displayName.toUpperCase()} – FULL IMPORT COMPLETED`,
     products.length,
     matchedProducts.length,
     created,
@@ -413,10 +443,13 @@ const runFullImportForEntity_ = (
     missingNumber
   );
 
-  return createdProducts;
+  return {
+    createdProducts,
+    existingCount: existing,
+  };
 };
 
-const sortProductsByLaunchDate_ = (products: any[]): void => {
+const sortProductsByLaunchDate_ = (products: SystembolagetProduct[]): void => {
   products.sort((a, b) => {
     const dateA = getLaunchDate_(a);
     const dateB = getLaunchDate_(b);
@@ -430,26 +463,21 @@ const sortProductsByLaunchDate_ = (products: any[]): void => {
 const getMinLookbackDate_ = (): Date => {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
-
   const minDate = new Date(today);
   minDate.setDate(minDate.getDate() - CONFIG.DAILY_LOOKBACK_DAYS);
   return minDate;
 };
 
-const extractProductsArray_ = (data: any): any[] => {
+const extractProductsArray_ = (data: any): SystembolagetProduct[] => {
   if (Array.isArray(data)) return data;
   return (
-    data?.products ||
-    data?.ProductSearchResults ||
-    data?.data?.products ||
-    data?.data?.ProductSearchResults ||
-    []
+    data?.products || data?.ProductSearchResults || data?.data?.products || data?.data?.ProductSearchResults || []
   );
 };
 
 const sendNotificationEmail_ = (
   subject: string,
-  createdProducts: CreatedProductInfo[],
+  createdProducts: CreatedProductSummary[],
   createdCount: number,
   existingCount: number
 ): void => {
@@ -459,7 +487,7 @@ const sendNotificationEmail_ = (
   const recipientEmail = getNotificationEmail_();
   if (!recipientEmail) return;
 
-  const lines: string[] = [
+  const lines = [
     'Summary of release calendar sync:',
     `• New events created: ${createdCount}`,
     `• Existing events skipped: ${existingCount}`,
@@ -469,13 +497,13 @@ const sendNotificationEmail_ = (
 
   for (const item of createdProducts) {
     lines.push(
-      `• [${formatDate_(item.launchDate)}] (${item.entityFolder}) ${item.name} (No. ${item.productNumber})`
+      `• [${formatDate_(item.launchDate)}] (${item.entityLabel}) ${item.name} (No. ${item.productNumber})`
     );
   }
 
   MailApp.sendEmail({
     to: recipientEmail,
-    subject: subject,
+    subject,
     body: lines.join('\n'),
   });
 
@@ -526,11 +554,11 @@ const logDailySummary_ = (
   Logger.log(CONFIG.LOG_SEPARATOR);
 };
 
-(globalThis as any).importStigbergetsDaily = importStigbergetsDaily;
-(globalThis as any).importStigbergetsAll = importStigbergetsAll;
+(globalThis as any).importReleasesDaily = importReleasesDaily;
+(globalThis as any).importReleasesAll = importReleasesAll;
 (globalThis as any).importAllWatchedEntitiesDaily = importAllWatchedEntitiesDaily;
 (globalThis as any).importAllWatchedEntitiesFull = importAllWatchedEntitiesFull;
 (globalThis as any).inspectApi = inspectApi;
-(globalThis as any).testStigbergetFilter = testStigbergetFilter;
+(globalThis as any).testEntityFilter = testEntityFilter;
 (globalThis as any).testImport = testImport;
 (globalThis as any).clearCalendar = clearCalendar;

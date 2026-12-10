@@ -1,7 +1,7 @@
 {
-  "name": "stigbergets-calendar-sync",
+  "name": "systembolaget-calendar-sync",
   "version": "1.0.0",
-  "description": "Syncs Stigbergets release dates from Systembolaget to Google Calendar.",
+  "description": "Syncs product releases from Systembolaget for configured entities to Google Calendar and uploads product images to Dropbox.",
   "private": false,
   "main": "index.js",
   "scripts": {
@@ -9,10 +9,10 @@
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [
-    "stigbergets",
+    "systembolaget",
     "calendar-sync",
     "google-apps-script",
-    "systembolaget"
+    "dropbox"
   ],
   "author": "Joel Edegran <joel@edegran.se>",
   "license": "ISC",

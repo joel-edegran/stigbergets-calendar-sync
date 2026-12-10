@@ -1,4 +1,4 @@
-import { CONFIG, getDropboxAccessToken_ } from './config';
+import { CONFIG, getDropboxAccessToken_, getDropboxFolder_ } from './config';
 import { isHttpSuccess_ } from './api';
 
 const DROPBOX_UPLOAD_URL = 'https://content.dropboxapi.com/2/files/upload';
@@ -40,12 +40,14 @@ function formatFolderSegment_(value: string): string {
 
 function resolveCategoryFolderName_(categoryOrQuery: string): string {
   const normalizedInput = String(categoryOrQuery || '').trim().toLowerCase();
-  const entities: Array<{ searchQuery?: string; folderName?: string }> = CONFIG.WATCHED_ENTITIES || [];
+  const entities: Array<{ searchQuery?: string; folderName?: string; displayName?: string }> =
+    CONFIG.WATCHED_ENTITIES || [];
 
   const matchedEntity = entities.find(
     (entity) =>
       String(entity.searchQuery || '').trim().toLowerCase() === normalizedInput ||
-      String(entity.folderName || '').trim().toLowerCase() === normalizedInput
+      String(entity.folderName || '').trim().toLowerCase() === normalizedInput ||
+      String(entity.displayName || '').trim().toLowerCase() === normalizedInput
   );
 
   if (matchedEntity?.folderName) {
@@ -100,7 +102,7 @@ export function buildProductImageFileName_(
 }
 
 function buildDropboxPath_(fileName: string, category: string, launchDate: Date | null): string {
-  const rootFolder = normalizeRootFolder_(CONFIG.DROPBOX_FOLDER);
+  const rootFolder = normalizeRootFolder_(getDropboxFolder_());
   const categoryFolder = resolveCategoryFolderName_(category || CONFIG.SEARCH_QUERY);
   const yearFolder = resolveReleaseYear_(launchDate);
   const safeFileName = cleanDisplaySegment_(fileName) || `${DEFAULT_IMAGE_BASENAME}.${DEFAULT_IMAGE_EXTENSION}`;

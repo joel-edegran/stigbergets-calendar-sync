@@ -1,4 +1,4 @@
-import { CONFIG } from './config';
+import { CONFIG, WatchedEntityConfig, getEntityDisplayName_ } from './config';
 import {
   SystembolagetProduct,
   getProductName_,
@@ -18,7 +18,7 @@ export function getCalendar_(): GoogleAppsScript.Calendar.Calendar {
 }
 
 export function createMarker_(productNumber: string, date: Date | null): string {
-  return `[STIGBERGET-CALENDAR:${productNumber}:${formatDate_(date)}]`;
+  return `[SB-CALENDAR:${productNumber}:${formatDate_(date)}]`;
 }
 
 export function eventExists_(calendar: GoogleAppsScript.Calendar.Calendar, date: Date, marker: string): boolean {
@@ -32,9 +32,15 @@ export function eventExists_(calendar: GoogleAppsScript.Calendar.Calendar, date:
   return calendar.getEvents(start, end).some((event) => (event.getDescription() || '').indexOf(marker) !== -1);
 }
 
-export function createCalendarEvent_(calendar: GoogleAppsScript.Calendar.Calendar, product: SystembolagetProduct, launchDate: Date): void {
+export function createCalendarEvent_(
+  calendar: GoogleAppsScript.Calendar.Calendar,
+  product: SystembolagetProduct,
+  launchDate: Date,
+  entity?: WatchedEntityConfig
+): void {
   const name = getProductName_(product);
   const productNumber = getProductNumber_(product);
+  const prefix = entity?.eventPrefix || CONFIG.EVENT_PREFIX;
 
   const start = new Date(launchDate);
   start.setHours(CONFIG.RELEASE_START_HOUR, CONFIG.RELEASE_START_MINUTE, 0, 0);
@@ -42,18 +48,19 @@ export function createCalendarEvent_(calendar: GoogleAppsScript.Calendar.Calenda
   const end = new Date(launchDate);
   end.setHours(CONFIG.RELEASE_END_HOUR, CONFIG.RELEASE_END_MINUTE, 0, 0);
 
-  calendar.createEvent(CONFIG.EVENT_PREFIX + name, start, end, {
+  calendar.createEvent(prefix + name, start, end, {
     location: CONFIG.LOCATION,
-    description: buildDescription_(product),
+    description: buildDescription_(product, entity),
   });
 
   Logger.log(`CREATED: ${formatDate_(launchDate)} ${name} (${productNumber})`);
 }
 
-function buildDescription_(product: SystembolagetProduct): string {
+function buildDescription_(product: SystembolagetProduct, entity?: WatchedEntityConfig): string {
   const lines: string[] = [];
 
-  const producerName = getProducerName_(product);
+  const displayName = entity ? getEntityDisplayName_(entity) : '';
+  const producerName = getProducerName_(product) || displayName;
   if (producerName) lines.push(producerName);
 
   const productNameThin = getProductNameThin_(product);
