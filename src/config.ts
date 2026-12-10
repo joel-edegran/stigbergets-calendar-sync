@@ -8,23 +8,23 @@ export interface WatchedEntityConfig {
 
 export const WATCHED_ENTITIES: WatchedEntityConfig[] = [
   {
-    id: 'stigbergets',
-    searchQuery: 'stigberget',
-    folderName: 'Stigbergets',
-    displayName: 'Stigbergets',
-  },
-  {
-    id: 'ardbeg',
-    searchQuery: 'ardbeg',
-    folderName: 'Ardbeg',
-    displayName: 'Ardbeg',
-  },
-  {
-    id: 'big-peat',
-    searchQuery: 'big peat',
-    folderName: 'Big Peat',
-    displayName: 'Big Peat',
-  },
+		id: "stigbergets",
+		searchQuery: "stigberget",
+		folderName: "Stigbergets",
+		displayName: "Stigbergets"
+	},
+	{
+		id: "ardbeg",
+		searchQuery: "ardbeg",
+		folderName: "Ardbeg",
+		displayName: "Ardbeg"
+	},
+	{
+		id: "big-peat",
+		searchQuery: "big peat",
+		folderName: "Big Peat",
+		displayName: "Big Peat"
+	}
 ];
 
 const DEFAULT_ENTITY_ID = '';
@@ -54,7 +54,8 @@ export const CONFIG = {
   RELEASE_END_HOUR: 19,
   RELEASE_END_MINUTE: 0,
   LOCATION: 'Systembolaget',
-  EVENT_PREFIX: '🍺 Release: ',
+  RELEASE_PREFIX: 'Release: ',
+  DEFAULT_RELEASE_EMOJI: '🛒',
   SKIP_EXISTING_EVENTS: true,
   ENABLE_DROPBOX_UPLOAD: true,
   DAILY_LOOKBACK_DAYS: 7,
