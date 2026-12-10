@@ -2,49 +2,40 @@ export interface WatchedEntityConfig {
   id: string;
   searchQuery: string;
   folderName: string;
+  enabled: boolean;
   displayName?: string;
   eventPrefix?: string;
 }
 
 export const WATCHED_ENTITIES: WatchedEntityConfig[] = [
   {
-		id: "stigbergets",
-		searchQuery: "stigberget",
-		folderName: "Stigbergets",
-		displayName: "Stigbergets"
-	},
-	{
+    id: 'stigbergets',
+    searchQuery: 'stigberget',
+    folderName: 'Stigbergets',
+    enabled: true,
+  },
+  {
 		id: "ardbeg",
 		searchQuery: "ardbeg",
 		folderName: "Ardbeg",
-		displayName: "Ardbeg"
+		displayName: "Ardbeg",
+    enabled: true,
 	},
 	{
 		id: "big-peat",
 		searchQuery: "big peat",
 		folderName: "Big Peat",
-		displayName: "Big Peat"
+		displayName: "Big Peat",
+    enabled: true,
 	}
 ];
 
-const DEFAULT_ENTITY_ID = '';
-
-function findDefaultEntity_(entities: WatchedEntityConfig[], defaultId: string): WatchedEntityConfig {
-  const normalizedId = defaultId.trim().toLowerCase();
-  if (!normalizedId) {
-    return entities[0];
-  }
-
-  return entities.find((entity) => entity.id.toLowerCase() === normalizedId) ?? entities[0];
-}
-
-const defaultEntity = findDefaultEntity_(WATCHED_ENTITIES, DEFAULT_ENTITY_ID);
+export const TEST_SEARCH_QUERY = 'ardbeg';
 
 export const CONFIG = {
   API_URL: 'https://api-extern.systembolaget.se/sb-api-ecommerce/v1/productsearch/search',
-  DEFAULT_ENTITY_ID,
   WATCHED_ENTITIES,
-  SEARCH_QUERY: defaultEntity?.searchQuery ?? '',
+  TEST_SEARCH_QUERY,
   DROPBOX_FOLDER: '/Photos',
   PAGE_SIZE: 30,
   MAX_PAGES: 100,
@@ -102,42 +93,58 @@ export function getNotificationEmail_(): string {
 }
 
 export function getWatchedEntities_(): WatchedEntityConfig[] {
-  return CONFIG.WATCHED_ENTITIES;
+  return CONFIG.WATCHED_ENTITIES.filter((entity) => entity.enabled === true);
 }
 
 export function getEntityDisplayName_(entity: WatchedEntityConfig): string {
   return entity.displayName?.trim() || entity.folderName;
 }
 
-export function resolveWatchedEntity_(entityOrQuery?: string): WatchedEntityConfig {
-  const target = String(entityOrQuery || '').trim().toLowerCase();
-  if (!target) {
-    return (
-      CONFIG.WATCHED_ENTITIES.find((entity) => entity.id === CONFIG.DEFAULT_ENTITY_ID) || CONFIG.WATCHED_ENTITIES[0]
-    );
+export function buildTestEntity_(searchQuery: string): WatchedEntityConfig {
+  const trimmed = String(searchQuery || '').trim();
+  if (!trimmed) {
+    throw new Error('CONFIG.TEST_SEARCH_QUERY is empty.');
   }
 
-  const match = CONFIG.WATCHED_ENTITIES.find(
+  const matchedEntity = CONFIG.WATCHED_ENTITIES.find(
     (entity) =>
-      entity.id.toLowerCase() === target ||
-      entity.searchQuery.toLowerCase() === target ||
-      entity.folderName.toLowerCase() === target ||
-      (entity.displayName && entity.displayName.toLowerCase() === target)
+      entity.searchQuery.toLowerCase() === trimmed.toLowerCase() ||
+      entity.id.toLowerCase() === trimmed.toLowerCase()
   );
-  if (match) return match;
 
-  const trimmed = String(entityOrQuery).trim();
+  if (matchedEntity) {
+    return {
+      ...matchedEntity,
+      searchQuery: trimmed,
+      enabled: true,
+    };
+  }
+
+  const normalizedLabel = trimmed
+    .split(/\s+/)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+
   return {
-    id: target.replace(/[^a-z0-9]+/g, '-') || 'custom',
+    id: trimmed.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'test-entity',
     searchQuery: trimmed,
-    folderName: trimmed,
+    folderName: normalizedLabel,
+    displayName: normalizedLabel,
+    enabled: true,
   };
 }
 
-export function validateConfig_(): void {
+export function validateConfig_(options?: { requireDropbox?: boolean; requireEmail?: boolean }): void {
   getApiKey_();
   if (!CONFIG.API_URL) throw new Error('CONFIG.API_URL is missing.');
-  if (!CONFIG.SEARCH_QUERY) throw new Error('CONFIG.SEARCH_QUERY is missing.');
-  if (CONFIG.ENABLE_DROPBOX_UPLOAD) getDropboxAccessToken_();
-  if (CONFIG.ENABLE_EMAIL_NOTIFICATIONS) getNotificationEmail_();
+
+  const checkDropbox = options?.requireDropbox ?? CONFIG.ENABLE_DROPBOX_UPLOAD;
+  if (checkDropbox) {
+    getDropboxAccessToken_();
+  }
+
+  const checkEmail = options?.requireEmail ?? CONFIG.ENABLE_EMAIL_NOTIFICATIONS;
+  if (checkEmail) {
+    getNotificationEmail_();
+  }
 }

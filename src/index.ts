@@ -1,10 +1,10 @@
 import {
   CONFIG,
   WatchedEntityConfig,
+  buildTestEntity_,
   getEntityDisplayName_,
   getNotificationEmail_,
   getWatchedEntities_,
-  resolveWatchedEntity_,
   validateConfig_,
 } from './config';
 import {
@@ -35,6 +35,10 @@ import { buildProductImageFileName_, uploadImageToDropbox_ } from './dropbox';
 const CLEAR_START_YEAR = 2015;
 const CLEAR_END_OFFSET_YEARS = 1;
 
+interface ImportOptions {
+  dryRun: boolean;
+}
+
 interface CreatedProductSummary {
   entityLabel: string;
   entityFolder: string;
@@ -59,84 +63,38 @@ interface PartitionedEntityProducts {
   excluded: ExcludedProductEntry[];
 }
 
-function importReleasesDaily(): void {
-  validateConfig_();
-  const calendar = getCalendar_();
-  const entity = resolveWatchedEntity_(CONFIG.DEFAULT_ENTITY_ID);
-  const displayName = getEntityDisplayName_(entity);
-  const minDate = getMinLookbackDate_();
-
-  Logger.log(`API filter: launch date from ${formatDate_(minDate)} onwards.`);
-  const result = runDailyImportForEntity_(calendar, entity, minDate);
-  sendNotificationEmail_(
-    `📅 ${displayName} Calendar: Daily Import Completed`,
-    result.createdProducts,
-    result.createdProducts.length,
-    result.existingCount
-  );
-}
-
-function importReleasesAll(): void {
-  validateConfig_();
-  const calendar = getCalendar_();
-  const entity = resolveWatchedEntity_(CONFIG.DEFAULT_ENTITY_ID);
-  const displayName = getEntityDisplayName_(entity);
-
-  const result = runFullImportForEntity_(calendar, entity);
-  sendNotificationEmail_(
-    `📅 ${displayName} Calendar: Full Import Completed`,
-    result.createdProducts,
-    result.createdProducts.length,
-    result.existingCount
-  );
-}
-
-function importAllWatchedEntitiesDaily(): void {
-  validateConfig_();
-  const calendar = getCalendar_();
-  const minDate = getMinLookbackDate_();
-
-  Logger.log(`API filter: launch date from ${formatDate_(minDate)} onwards.`);
-  const allCreated: CreatedProductSummary[] = [];
-  let totalExisting = 0;
-
-  for (const entity of getWatchedEntities_()) {
-    const result = runDailyImportForEntity_(calendar, entity, minDate);
-    allCreated.push(...result.createdProducts);
-    totalExisting += result.existingCount;
+function clearCalendar(): void {
+  const targetCalendarName = CONFIG.CALENDAR_NAME;
+  const calendars = CalendarApp.getCalendarsByName(targetCalendarName);
+  if (!calendars.length) {
+    Logger.log(`No calendar found with name: ${targetCalendarName}`);
+    return;
   }
 
-  sendNotificationEmail_(
-    '📅 Release Calendar: Daily Import Completed',
-    allCreated,
-    allCreated.length,
-    totalExisting
-  );
+  const calendar = calendars[0];
+  const startDate = new Date(CLEAR_START_YEAR, 0, 1);
+  const endDate = new Date();
+  endDate.setFullYear(endDate.getFullYear() + CLEAR_END_OFFSET_YEARS);
+
+  const events = calendar.getEvents(startDate, endDate);
+  Logger.log(`Found ${events.length} events to delete.`);
+  for (const event of events) {
+    event.deleteEvent();
+  }
+  Logger.log('Calendar has been cleared.');
 }
 
-function importAllWatchedEntitiesFull(): void {
-  validateConfig_();
-  const calendar = getCalendar_();
-  const allCreated: CreatedProductSummary[] = [];
-  let totalExisting = 0;
+function importDaily(): void {
+  runDailyForEntities_(getWatchedEntities_(), { dryRun: false }, '📅 Release Calendar: Daily Import Completed');
+}
 
-  for (const entity of getWatchedEntities_()) {
-    const result = runFullImportForEntity_(calendar, entity);
-    allCreated.push(...result.createdProducts);
-    totalExisting += result.existingCount;
-  }
-
-  sendNotificationEmail_(
-    '📅 Release Calendar: Full Import Completed',
-    allCreated,
-    allCreated.length,
-    totalExisting
-  );
+function importFull(): void {
+  runFullForEntities_(getWatchedEntities_(), { dryRun: false }, '📅 Release Calendar: Full Import Completed');
 }
 
 function inspectApi(): void {
-  validateConfig_();
-  const response = fetchProductPage_(1, { pageSize: 1 }, resolveWatchedEntity_(CONFIG.DEFAULT_ENTITY_ID).searchQuery);
+  validateConfig_({ requireDropbox: false, requireEmail: false });
+  const response = fetchProductPage_(1, { pageSize: 1 }, CONFIG.TEST_SEARCH_QUERY);
   const products = extractProductsArray_(response);
   if (!products.length) {
     throw new Error(`No products found in API response:\n${JSON.stringify(response, null, 2)}`);
@@ -157,8 +115,8 @@ function inspectApi(): void {
 }
 
 function testEntityFilter(): void {
-  validateConfig_();
-  const entity = resolveWatchedEntity_(CONFIG.DEFAULT_ENTITY_ID);
+  validateConfig_({ requireDropbox: false, requireEmail: false });
+  const entity = buildTestEntity_(CONFIG.TEST_SEARCH_QUERY);
   const displayName = getEntityDisplayName_(entity);
 
   Logger.log(CONFIG.LOG_SEPARATOR);
@@ -184,8 +142,8 @@ function testEntityFilter(): void {
 }
 
 function testImport(): void {
-  validateConfig_();
-  const entity = resolveWatchedEntity_(CONFIG.DEFAULT_ENTITY_ID);
+  validateConfig_({ requireDropbox: false, requireEmail: false });
+  const entity = buildTestEntity_(CONFIG.TEST_SEARCH_QUERY);
   const displayName = getEntityDisplayName_(entity);
 
   Logger.log(CONFIG.LOG_SEPARATOR);
@@ -229,26 +187,88 @@ function testImport(): void {
   Logger.log(CONFIG.LOG_SEPARATOR);
 }
 
-function clearCalendar(): void {
-  const targetCalendarName = CONFIG.CALENDAR_NAME;
-  const calendars = CalendarApp.getCalendarsByName(targetCalendarName);
-  if (!calendars.length) {
-    Logger.log(`No calendar found with name: ${targetCalendarName}`);
+function testImportDaily(): void {
+  runDailyForEntities_(getWatchedEntities_(), { dryRun: true });
+}
+
+function testImportEntityDaily(): void {
+  const testEntity = buildTestEntity_(CONFIG.TEST_SEARCH_QUERY);
+  runDailyForEntities_([testEntity], { dryRun: true });
+}
+
+function testImportEntityFull(): void {
+  const testEntity = buildTestEntity_(CONFIG.TEST_SEARCH_QUERY);
+  runFullForEntities_([testEntity], { dryRun: true });
+}
+
+function testImportFull(): void {
+  runFullForEntities_(getWatchedEntities_(), { dryRun: true });
+}
+
+const runDailyForEntities_ = (
+  entities: WatchedEntityConfig[],
+  options: ImportOptions,
+  emailSubject?: string
+): void => {
+  validateConfig_({
+    requireDropbox: !options.dryRun && CONFIG.ENABLE_DROPBOX_UPLOAD,
+    requireEmail: !options.dryRun && CONFIG.ENABLE_EMAIL_NOTIFICATIONS,
+  });
+
+  if (!entities.length) {
+    Logger.log('No enabled entities to run for daily import.');
     return;
   }
 
-  const calendar = calendars[0];
-  const startDate = new Date(CLEAR_START_YEAR, 0, 1);
-  const endDate = new Date();
-  endDate.setFullYear(endDate.getFullYear() + CLEAR_END_OFFSET_YEARS);
+  const calendar = options.dryRun ? null : getCalendar_();
+  const minDate = getMinLookbackDate_();
 
-  const events = calendar.getEvents(startDate, endDate);
-  Logger.log(`Found ${events.length} events to delete.`);
-  for (const event of events) {
-    event.deleteEvent();
+  Logger.log(`API filter: launch date from ${formatDate_(minDate)} onwards. Dry-run: ${options.dryRun}`);
+  const allCreated: CreatedProductSummary[] = [];
+  let totalExisting = 0;
+
+  for (const entity of entities) {
+    const result = runDailyImportForEntity_(calendar, entity, minDate, options);
+    allCreated.push(...result.createdProducts);
+    totalExisting += result.existingCount;
   }
-  Logger.log('Calendar has been cleared.');
-}
+
+  if (!options.dryRun && emailSubject) {
+    sendNotificationEmail_(emailSubject, allCreated, allCreated.length, totalExisting);
+  }
+};
+
+const runFullForEntities_ = (
+  entities: WatchedEntityConfig[],
+  options: ImportOptions,
+  emailSubject?: string
+): void => {
+  validateConfig_({
+    requireDropbox: !options.dryRun && CONFIG.ENABLE_DROPBOX_UPLOAD,
+    requireEmail: !options.dryRun && CONFIG.ENABLE_EMAIL_NOTIFICATIONS,
+  });
+
+  if (!entities.length) {
+    Logger.log('No enabled entities to run for full import.');
+    return;
+  }
+
+  const calendar = options.dryRun ? null : getCalendar_();
+  Logger.log(`Dry-run: ${options.dryRun}`);
+
+  const allCreated: CreatedProductSummary[] = [];
+  let totalExisting = 0;
+
+  for (const entity of entities) {
+    const result = runFullImportForEntity_(calendar, entity, options);
+    allCreated.push(...result.createdProducts);
+    totalExisting += result.existingCount;
+  }
+
+  if (!options.dryRun && emailSubject) {
+    sendNotificationEmail_(emailSubject, allCreated, allCreated.length, totalExisting);
+  }
+};
 
 const partitionEntityProducts_ = (
   products: SystembolagetProduct[],
@@ -329,7 +349,8 @@ const syncProductImage_ = (
   entity: WatchedEntityConfig,
   productNumber: string,
   productName: string,
-  launchDate: Date
+  launchDate: Date,
+  dryRun: boolean
 ): void => {
   if (!CONFIG.ENABLE_DROPBOX_UPLOAD) return;
 
@@ -348,6 +369,11 @@ const syncProductImage_ = (
     getProductImageExtension_(product)
   );
 
+  if (dryRun) {
+    Logger.log(`[DRY-RUN] WOULD UPLOAD IMAGE: ${entity.folderName}/${fileName} (${imageUrl})`);
+    return;
+  }
+
   try {
     uploadImageToDropbox_(imageUrl, fileName, entity.folderName, launchDate);
   } catch (error) {
@@ -357,9 +383,10 @@ const syncProductImage_ = (
 };
 
 const runDailyImportForEntity_ = (
-  calendar: GoogleAppsScript.Calendar.Calendar,
+  calendar: GoogleAppsScript.Calendar.Calendar | null,
   entity: WatchedEntityConfig,
-  minDate: Date
+  minDate: Date,
+  options: ImportOptions
 ): EntityImportResult => {
   const displayName = getEntityDisplayName_(entity);
   const minDateString = formatDate_(minDate);
@@ -367,7 +394,7 @@ const runDailyImportForEntity_ = (
   Logger.log(CONFIG.LOG_SEPARATOR);
   Logger.log(`${displayName.toUpperCase()} – DAILY IMPORT`);
   Logger.log(CONFIG.LOG_SEPARATOR);
-  Logger.log(`Search query: "${entity.searchQuery}" | Folder: ${entity.folderName}`);
+  Logger.log(`Search query: "${entity.searchQuery}" | Folder: ${entity.folderName} | Dry-run: ${options.dryRun}`);
 
   const allProducts = fetchAllProducts_(entity.searchQuery);
   const recentEntityProducts = allProducts.filter(
@@ -401,8 +428,8 @@ const runDailyImportForEntity_ = (
     }
 
     const productName = getProductName_(product);
-    createCalendarEvent_(calendar, product, launchDate, entity);
-    syncProductImage_(product, entity, productNumber, productName, launchDate);
+    createCalendarEvent_(calendar, product, launchDate, entity, options.dryRun);
+    syncProductImage_(product, entity, productNumber, productName, launchDate, options.dryRun);
     created++;
 
     createdProducts.push({
@@ -432,15 +459,16 @@ const runDailyImportForEntity_ = (
 };
 
 const runFullImportForEntity_ = (
-  calendar: GoogleAppsScript.Calendar.Calendar,
-  entity: WatchedEntityConfig
+  calendar: GoogleAppsScript.Calendar.Calendar | null,
+  entity: WatchedEntityConfig,
+  options: ImportOptions
 ): EntityImportResult => {
   const displayName = getEntityDisplayName_(entity);
 
   Logger.log(CONFIG.LOG_SEPARATOR);
   Logger.log(`${displayName.toUpperCase()} – FULL IMPORT`);
   Logger.log(CONFIG.LOG_SEPARATOR);
-  Logger.log(`Search query: "${entity.searchQuery}" | Folder: ${entity.folderName}`);
+  Logger.log(`Search query: "${entity.searchQuery}" | Folder: ${entity.folderName} | Dry-run: ${options.dryRun}`);
   Logger.log('Fetching products from Systembolaget...');
 
   const products = fetchAllProducts_(entity.searchQuery);
@@ -480,8 +508,8 @@ const runFullImportForEntity_ = (
     }
 
     const productName = getProductName_(product);
-    createCalendarEvent_(calendar, product, launchDate, entity);
-    syncProductImage_(product, entity, productNumber, productName, launchDate);
+    createCalendarEvent_(calendar, product, launchDate, entity, options.dryRun);
+    syncProductImage_(product, entity, productNumber, productName, launchDate, options.dryRun);
     created++;
 
     createdProducts.push({
@@ -615,11 +643,13 @@ const logDailySummary_ = (
   Logger.log(CONFIG.LOG_SEPARATOR);
 };
 
-(globalThis as any).importReleasesDaily = importReleasesDaily;
-(globalThis as any).importReleasesAll = importReleasesAll;
-(globalThis as any).importAllWatchedEntitiesDaily = importAllWatchedEntitiesDaily;
-(globalThis as any).importAllWatchedEntitiesFull = importAllWatchedEntitiesFull;
+(globalThis as any).clearCalendar = clearCalendar;
+(globalThis as any).importDaily = importDaily;
+(globalThis as any).importFull = importFull;
 (globalThis as any).inspectApi = inspectApi;
 (globalThis as any).testEntityFilter = testEntityFilter;
 (globalThis as any).testImport = testImport;
-(globalThis as any).clearCalendar = clearCalendar;
+(globalThis as any).testImportDaily = testImportDaily;
+(globalThis as any).testImportEntityDaily = testImportEntityDaily;
+(globalThis as any).testImportEntityFull = testImportEntityFull;
+(globalThis as any).testImportFull = testImportFull;

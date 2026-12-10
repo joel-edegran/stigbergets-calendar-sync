@@ -9,7 +9,17 @@ import {
   formatDate_,
 } from './api';
 
-const SPARKLING_KEYWORDS = ['mousserande', 'champagne', 'cava', 'prosecco', 'crémant', 'cremant', 'sekt', 'pét-nat', 'pet nat'];
+const SPARKLING_KEYWORDS = [
+  'mousserande',
+  'champagne',
+  'cava',
+  'prosecco',
+  'crémant',
+  'cremant',
+  'sekt',
+  'pét-nat',
+  'pet nat',
+];
 const BEER_KEYWORDS = ['öl', 'ale', 'lager', 'ipa', 'stout', 'porter', 'pilsner', 'suröl'];
 const SPIRITS_KEYWORDS = [
   'sprit',
@@ -32,7 +42,19 @@ const SPIRITS_KEYWORDS = [
   'grappa',
   'eau-de-vie',
 ];
-const WINE_KEYWORDS = ['vin', 'rött', 'vitt', 'rosé', 'rose', 'starkvin', 'portvin', 'sherry', 'madeira', 'vermouth', 'glögg'];
+const WINE_KEYWORDS = [
+  'vin',
+  'rött',
+  'vitt',
+  'rosé',
+  'rose',
+  'starkvin',
+  'portvin',
+  'sherry',
+  'madeira',
+  'vermouth',
+  'glögg',
+];
 const CIDER_KEYWORDS = ['cider', 'blanddryck'];
 const NON_ALCOHOLIC_KEYWORDS = ['alkoholfritt'];
 
@@ -88,7 +110,13 @@ export function createMarker_(productNumber: string, date: Date | null): string 
   return `[SB-CALENDAR:${productNumber}:${formatDate_(date)}]`;
 }
 
-export function eventExists_(calendar: GoogleAppsScript.Calendar.Calendar, date: Date, marker: string): boolean {
+export function eventExists_(
+  calendar: GoogleAppsScript.Calendar.Calendar | null,
+  date: Date,
+  marker: string
+): boolean {
+  if (!calendar) return false;
+
   const start = new Date(date);
   start.setHours(0, 0, 0, 0);
 
@@ -100,12 +128,12 @@ export function eventExists_(calendar: GoogleAppsScript.Calendar.Calendar, date:
 }
 
 export function createCalendarEvent_(
-  calendar: GoogleAppsScript.Calendar.Calendar,
+  calendar: GoogleAppsScript.Calendar.Calendar | null,
   product: SystembolagetProduct,
   launchDate: Date,
-  entity?: WatchedEntityConfig
+  entity?: WatchedEntityConfig,
+  dryRun = false
 ): void {
-  const name = getProductName_(product);
   const productNumber = getProductNumber_(product);
   const title = getEventTitle_(product, entity);
 
@@ -114,6 +142,15 @@ export function createCalendarEvent_(
 
   const end = new Date(launchDate);
   end.setHours(CONFIG.RELEASE_END_HOUR, CONFIG.RELEASE_END_MINUTE, 0, 0);
+
+  if (dryRun) {
+    Logger.log(`[DRY-RUN] WOULD CREATE EVENT: ${formatDate_(launchDate)} ${title} (${productNumber})`);
+    return;
+  }
+
+  if (!calendar) {
+    throw new Error('Calendar instance is missing for live event creation.');
+  }
 
   calendar.createEvent(title, start, end, {
     location: CONFIG.LOCATION,
@@ -210,7 +247,8 @@ function getAlcohol_(product: SystembolagetProduct): string {
 }
 
 function getStandardGlasses_(product: SystembolagetProduct): string {
-  const rawValue = product.standardGlasses ?? product.StandardGlasses ?? product.standardGlass ?? product.StandardGlass ?? null;
+  const rawValue =
+    product.standardGlasses ?? product.StandardGlasses ?? product.standardGlass ?? product.StandardGlass ?? null;
   if (rawValue !== null && rawValue !== undefined && String(rawValue).trim() !== '') {
     const num = Number(rawValue);
     return Number.isFinite(num) ? num.toFixed(1).replace('.', ',') : String(rawValue);
