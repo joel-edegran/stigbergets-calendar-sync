@@ -9,6 +9,73 @@ import {
   formatDate_,
 } from './api';
 
+const SPARKLING_KEYWORDS = ['mousserande', 'champagne', 'cava', 'prosecco', 'crémant', 'cremant', 'sekt', 'pét-nat', 'pet nat'];
+const BEER_KEYWORDS = ['öl', 'ale', 'lager', 'ipa', 'stout', 'porter', 'pilsner', 'suröl'];
+const SPIRITS_KEYWORDS = [
+  'sprit',
+  'whisky',
+  'whiskey',
+  'gin',
+  'vodka',
+  'rom',
+  'konjak',
+  'cognac',
+  'armagnac',
+  'calvados',
+  'tequila',
+  'mezcal',
+  'likör',
+  'akvavit',
+  'snaps',
+  'bitter',
+  'punsch',
+  'grappa',
+  'eau-de-vie',
+];
+const WINE_KEYWORDS = ['vin', 'rött', 'vitt', 'rosé', 'rose', 'starkvin', 'portvin', 'sherry', 'madeira', 'vermouth', 'glögg'];
+const CIDER_KEYWORDS = ['cider', 'blanddryck'];
+const NON_ALCOHOLIC_KEYWORDS = ['alkoholfritt'];
+
+function matchesAnyKeyword_(text: string, keywords: string[]): boolean {
+  return keywords.some((keyword) => {
+    const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const pattern = new RegExp(`(^|[^a-zåäöé])${escaped}([^a-zåäöé]|$)`, 'i');
+    return pattern.test(text);
+  });
+}
+
+export function getBeverageEmoji_(product: SystembolagetProduct): string {
+  const categoryText = [
+    product.categoryLevel1,
+    product.categoryLevel2,
+    product.categoryLevel3,
+    product.categoryLevel4,
+    product.customCategoryTitle,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+
+  if (matchesAnyKeyword_(categoryText, SPARKLING_KEYWORDS)) return '🍾';
+  if (matchesAnyKeyword_(categoryText, BEER_KEYWORDS)) return '🍺';
+  if (matchesAnyKeyword_(categoryText, SPIRITS_KEYWORDS)) return '🥃';
+  if (matchesAnyKeyword_(categoryText, WINE_KEYWORDS)) return '🍷';
+  if (matchesAnyKeyword_(categoryText, CIDER_KEYWORDS)) return '🍏';
+  if (matchesAnyKeyword_(categoryText, NON_ALCOHOLIC_KEYWORDS)) return '🥤';
+
+  return CONFIG.DEFAULT_RELEASE_EMOJI;
+}
+
+export function getEventTitle_(product: SystembolagetProduct, entity?: WatchedEntityConfig): string {
+  const name = getProductName_(product);
+  if (entity?.eventPrefix) {
+    return `${entity.eventPrefix}${name}`;
+  }
+
+  const emoji = getBeverageEmoji_(product);
+  return `${emoji} ${CONFIG.RELEASE_PREFIX}${name}`;
+}
+
 export function getCalendar_(): GoogleAppsScript.Calendar.Calendar {
   const calendars = CalendarApp.getCalendarsByName(CONFIG.CALENDAR_NAME);
   if (calendars.length > 0) return calendars[0];
@@ -40,7 +107,7 @@ export function createCalendarEvent_(
 ): void {
   const name = getProductName_(product);
   const productNumber = getProductNumber_(product);
-  const prefix = entity?.eventPrefix || CONFIG.EVENT_PREFIX;
+  const title = getEventTitle_(product, entity);
 
   const start = new Date(launchDate);
   start.setHours(CONFIG.RELEASE_START_HOUR, CONFIG.RELEASE_START_MINUTE, 0, 0);
@@ -48,12 +115,12 @@ export function createCalendarEvent_(
   const end = new Date(launchDate);
   end.setHours(CONFIG.RELEASE_END_HOUR, CONFIG.RELEASE_END_MINUTE, 0, 0);
 
-  calendar.createEvent(prefix + name, start, end, {
+  calendar.createEvent(title, start, end, {
     location: CONFIG.LOCATION,
     description: buildDescription_(product, entity),
   });
 
-  Logger.log(`CREATED: ${formatDate_(launchDate)} ${name} (${productNumber})`);
+  Logger.log(`CREATED: ${formatDate_(launchDate)} ${title} (${productNumber})`);
 }
 
 function buildDescription_(product: SystembolagetProduct, entity?: WatchedEntityConfig): string {
@@ -167,6 +234,15 @@ function getUsage_(product: SystembolagetProduct): string {
   return product.usage || product.Usage || '';
 }
 
+function getUrlCategorySlug_(product: SystembolagetProduct): string {
+  const level1 = String(product.categoryLevel1 || '').trim().toLowerCase();
+  if (level1 === 'vin') return 'vin';
+  if (level1 === 'sprit') return 'sprit';
+  if (level1.includes('cider')) return 'cider-blanddrycker';
+  if (level1.includes('alkoholfritt')) return 'alkoholfritt';
+  return 'ol';
+}
+
 function getProductUrl_(product: SystembolagetProduct): string {
   const directUrl = product.productUrl || product.ProductUrl || product.url || product.Url || '';
   if (directUrl) return directUrl;
@@ -174,7 +250,8 @@ function getProductUrl_(product: SystembolagetProduct): string {
   const productNumber = getProductNumber_(product);
   if (!productNumber) return '';
 
-  return `https://www.systembolaget.se/produkt/ol/${slugify_(getProductName_(product))}-${encodeURIComponent(productNumber)}/`;
+  const categorySlug = getUrlCategorySlug_(product);
+  return `https://www.systembolaget.se/produkt/${categorySlug}/${slugify_(getProductName_(product))}-${encodeURIComponent(productNumber)}/`;
 }
 
 function slugify_(text: string): string {

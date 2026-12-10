@@ -25,8 +25,10 @@ import {
   createCalendarEvent_,
   createMarker_,
   eventExists_,
+  getBeverageEmoji_,
   getCalendar_,
   getCategory_,
+  getEventTitle_,
 } from './calendar';
 import { buildProductImageFileName_, uploadImageToDropbox_ } from './dropbox';
 
@@ -36,6 +38,7 @@ const CLEAR_END_OFFSET_YEARS = 1;
 interface CreatedProductSummary {
   entityLabel: string;
   entityFolder: string;
+  emoji: string;
   name: string;
   productNumber: string;
   launchDate: Date;
@@ -44,6 +47,16 @@ interface CreatedProductSummary {
 interface EntityImportResult {
   createdProducts: CreatedProductSummary[];
   existingCount: number;
+}
+
+interface ExcludedProductEntry {
+  product: SystembolagetProduct;
+  reason: string;
+}
+
+interface PartitionedEntityProducts {
+  matched: SystembolagetProduct[];
+  excluded: ExcludedProductEntry[];
 }
 
 function importReleasesDaily(): void {
@@ -56,7 +69,7 @@ function importReleasesDaily(): void {
   Logger.log(`API filter: launch date from ${formatDate_(minDate)} onwards.`);
   const result = runDailyImportForEntity_(calendar, entity, minDate);
   sendNotificationEmail_(
-    `🍺 ${displayName} Calendar: Daily Import Completed`,
+    `📅 ${displayName} Calendar: Daily Import Completed`,
     result.createdProducts,
     result.createdProducts.length,
     result.existingCount
@@ -71,7 +84,7 @@ function importReleasesAll(): void {
 
   const result = runFullImportForEntity_(calendar, entity);
   sendNotificationEmail_(
-    `🍺 ${displayName} Calendar: Full Import Completed`,
+    `📅 ${displayName} Calendar: Full Import Completed`,
     result.createdProducts,
     result.createdProducts.length,
     result.existingCount
@@ -94,7 +107,7 @@ function importAllWatchedEntitiesDaily(): void {
   }
 
   sendNotificationEmail_(
-    '🍺 Release Calendar: Daily Import Completed',
+    '📅 Release Calendar: Daily Import Completed',
     allCreated,
     allCreated.length,
     totalExisting
@@ -114,7 +127,7 @@ function importAllWatchedEntitiesFull(): void {
   }
 
   sendNotificationEmail_(
-    '🍺 Release Calendar: Full Import Completed',
+    '📅 Release Calendar: Full Import Completed',
     allCreated,
     allCreated.length,
     totalExisting
@@ -153,37 +166,39 @@ function testEntityFilter(): void {
   Logger.log(CONFIG.LOG_SEPARATOR);
 
   const products = fetchAllProducts_(entity.searchQuery);
+  const { matched, excluded } = partitionEntityProducts_(products, entity);
+
   Logger.log(`Total fetched: ${products.length}`);
 
-  let matches = 0;
-  for (const product of products) {
-    if (!matchesEntity_(product, entity)) continue;
-    matches++;
+  for (const product of matched) {
     Logger.log(
-      `${getProductNumber_(product)} | ${getProductName_(product)} | Producer: ${getProducerName_(product)} | Launch: ${formatDate_(getLaunchDate_(product))} | Image: ${getProductImageUrl_(product) || '(none)'}`
+      `${getBeverageEmoji_(product)} ${getProductNumber_(product)} | ${getProductName_(product)} | Category: ${getCategory_(product)} | Producer: ${getProducerName_(product)} | Launch: ${formatDate_(getLaunchDate_(product))}`
     );
   }
 
+  logExcludedProducts_(excluded);
+
   Logger.log('');
-  Logger.log(`Number of ${displayName} matches: ${matches}`);
+  Logger.log(`Number of ${displayName} matches: ${matched.length}`);
+  Logger.log(`Number of excluded products: ${excluded.length}`);
 }
 
 function testImport(): void {
   validateConfig_();
   const entity = resolveWatchedEntity_(CONFIG.DEFAULT_ENTITY_ID);
   const displayName = getEntityDisplayName_(entity);
-  const prefix = entity.eventPrefix || CONFIG.EVENT_PREFIX;
 
   Logger.log(CONFIG.LOG_SEPARATOR);
   Logger.log(`TEST IMPORT (${displayName})`);
   Logger.log(CONFIG.LOG_SEPARATOR);
 
   const products = fetchAllProducts_(entity.searchQuery);
-  const matchedProducts = products.filter((product) => matchesEntity_(product, entity));
+  const { matched: matchedProducts, excluded: excludedProducts } = partitionEntityProducts_(products, entity);
   sortProductsByLaunchDate_(matchedProducts);
 
   Logger.log(`Total fetched: ${products.length}`);
   Logger.log(`${displayName} products: ${matchedProducts.length}`);
+  Logger.log(`Excluded products: ${excludedProducts.length}`);
   Logger.log('');
   Logger.log('PRODUCTS TO BE IMPORTED');
   Logger.log(CONFIG.LOG_SEPARATOR);
@@ -195,7 +210,7 @@ function testImport(): void {
     Logger.log('');
     Logger.log(CONFIG.LOG_SUB_SEPARATOR);
     Logger.log(`Launch: ${formatDate_(launchDate)}`);
-    Logger.log(`Title: ${prefix}${getProductName_(product)}`);
+    Logger.log(`Title: ${getEventTitle_(product, entity)}`);
     Logger.log(`Producer: ${getProducerName_(product) || displayName}`);
     Logger.log(`Product: ${getProductNameThin_(product)}`);
     Logger.log(`Category: ${getCategory_(product)}`);
@@ -204,6 +219,8 @@ function testImport(): void {
     Logger.log(`Image URL: ${getProductImageUrl_(product) || '(none)'}`);
     Logger.log(`Marker: ${createMarker_(productNumber, launchDate)}`);
   }
+
+  logExcludedProducts_(excludedProducts);
 
   Logger.log('');
   Logger.log(CONFIG.LOG_SEPARATOR);
@@ -232,6 +249,48 @@ function clearCalendar(): void {
   }
   Logger.log('Calendar has been cleared.');
 }
+
+const partitionEntityProducts_ = (
+  products: SystembolagetProduct[],
+  entity: WatchedEntityConfig
+): PartitionedEntityProducts => {
+  const matched: SystembolagetProduct[] = [];
+  const excluded: ExcludedProductEntry[] = [];
+
+  for (const product of products) {
+    if (!matchesEntity_(product, entity)) {
+      excluded.push({ product, reason: 'No match for entity filter' });
+      continue;
+    }
+
+    if (!getLaunchDate_(product)) {
+      excluded.push({ product, reason: 'Missing launch date' });
+      continue;
+    }
+
+    matched.push(product);
+  }
+
+  return { matched, excluded };
+};
+
+const logExcludedProducts_ = (excluded: ExcludedProductEntry[]): void => {
+  Logger.log('');
+  Logger.log(`EXCLUDED PRODUCTS (${excluded.length})`);
+  Logger.log(CONFIG.LOG_SUB_SEPARATOR);
+
+  if (!excluded.length) {
+    Logger.log('None');
+    return;
+  }
+
+  for (const entry of excluded) {
+    const { product, reason } = entry;
+    Logger.log(
+      `EXCLUDED: ${getProductNumber_(product) || '(no number)'} | ${getProductName_(product)} | Producer: ${getProducerName_(product) || '(none)'} | Category: ${getCategory_(product) || '(none)'} | Launch: ${formatDate_(getLaunchDate_(product))} | Reason: ${reason}`
+    );
+  }
+};
 
 const logImageCandidateFields_ = (product: SystembolagetProduct): void => {
   const matchingKeys = Object.keys(product)
@@ -349,6 +408,7 @@ const runDailyImportForEntity_ = (
     createdProducts.push({
       entityLabel: displayName,
       entityFolder: entity.folderName,
+      emoji: getBeverageEmoji_(product),
       name: productName,
       productNumber,
       launchDate,
@@ -427,6 +487,7 @@ const runFullImportForEntity_ = (
     createdProducts.push({
       entityLabel: displayName,
       entityFolder: entity.folderName,
+      emoji: getBeverageEmoji_(product),
       name: productName,
       productNumber,
       launchDate,
@@ -497,7 +558,7 @@ const sendNotificationEmail_ = (
 
   for (const item of createdProducts) {
     lines.push(
-      `• [${formatDate_(item.launchDate)}] (${item.entityLabel}) ${item.name} (No. ${item.productNumber})`
+      `${item.emoji} [${formatDate_(item.launchDate)}] (${item.entityLabel}) ${item.name} (No. ${item.productNumber})`
     );
   }
 
