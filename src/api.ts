@@ -230,8 +230,13 @@ export function fetchAllProducts_(searchQuery: string = CONFIG.SEARCH_QUERY): Sy
   return allProducts;
 }
 
-export function isStigbergetProduct_(product: SystembolagetProduct): boolean {
-  const searchTerm = CONFIG.SEARCH_QUERY.toLowerCase();
+export function matchesSearchQueryProduct_(
+  product: SystembolagetProduct,
+  searchQuery: string = CONFIG.SEARCH_QUERY
+): boolean {
+  const searchTerm = String(searchQuery || '').trim().toLowerCase();
+  if (!searchTerm) return true;
+
   const searchableFields = [
     product.productNameBold,
     product.productNameThin,
