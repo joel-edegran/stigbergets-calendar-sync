@@ -1,72 +1,110 @@
-import { CONFIG, WatchedEntityConfig, getEntityDisplayName_ } from './config';
 import {
-  SystembolagetProduct,
-  getProductName_,
-  getProductNumber_,
-  getProducerName_,
-  getProductNameThin_,
-  getLaunchDate_,
-  formatDate_,
+  formatDate,
+  getLaunchDate,
+  getProducerName,
+  getProductName,
+  getProductNameThin,
+  getProductNumber,
 } from './api';
+import { CONFIG, getEntityDisplayName } from './config';
+import { SystembolagetProduct, WatchedEntityConfig } from './types';
 
-const SPARKLING_KEYWORDS = [
-  'mousserande',
-  'champagne',
-  'cava',
-  'prosecco',
-  'crémant',
-  'cremant',
-  'sekt',
-  'pét-nat',
-  'pet nat',
-];
-const BEER_KEYWORDS = ['öl', 'ale', 'lager', 'ipa', 'stout', 'porter', 'pilsner', 'suröl'];
-const SPIRITS_KEYWORDS = [
-  'sprit',
-  'whisky',
-  'whiskey',
-  'gin',
-  'vodka',
-  'rom',
-  'konjak',
-  'cognac',
-  'armagnac',
-  'calvados',
-  'tequila',
-  'mezcal',
-  'likör',
-  'akvavit',
-  'snaps',
-  'bitter',
-  'punsch',
-  'grappa',
-  'eau-de-vie',
-];
-const WINE_KEYWORDS = [
-  'vin',
-  'rött',
-  'vitt',
-  'rosé',
-  'rose',
-  'starkvin',
-  'portvin',
-  'sherry',
-  'madeira',
-  'vermouth',
-  'glögg',
-];
-const CIDER_KEYWORDS = ['cider', 'blanddryck'];
-const NON_ALCOHOLIC_KEYWORDS = ['alkoholfritt'];
+interface CategoryEmojiMapping {
+  emoji: string;
+  keywords: string[];
+}
 
-function matchesAnyKeyword_(text: string, keywords: string[]): boolean {
+const CATEGORY_EMOJI_MAPPINGS: CategoryEmojiMapping[] = [
+  {
+    emoji: '🍾',
+    keywords: [
+      'mousserande',
+      'champagne',
+      'cava',
+      'prosecco',
+      'crémant',
+      'cremant',
+      'sekt',
+      'pét-nat',
+      'pet nat',
+    ],
+  },
+  {
+    emoji: '🍺',
+    keywords: ['öl', 'ale', 'lager', 'ipa', 'stout', 'porter', 'pilsner', 'suröl'],
+  },
+  {
+    emoji: '🥃',
+    keywords: [
+      'sprit',
+      'whisky',
+      'whiskey',
+      'gin',
+      'vodka',
+      'rom',
+      'konjak',
+      'cognac',
+      'armagnac',
+      'calvados',
+      'tequila',
+      'mezcal',
+      'likör',
+      'akvavit',
+      'snaps',
+      'bitter',
+      'punsch',
+      'grappa',
+      'eau-de-vie',
+    ],
+  },
+  {
+    emoji: '🍷',
+    keywords: [
+      'vin',
+      'rött',
+      'vitt',
+      'rosé',
+      'rose',
+      'starkvin',
+      'portvin',
+      'sherry',
+      'madeira',
+      'vermouth',
+      'glögg',
+    ],
+  },
+  {
+    emoji: '🍏',
+    keywords: ['cider', 'blanddryck'],
+  },
+  {
+    emoji: '🥤',
+    keywords: ['alkoholfritt'],
+  },
+];
+
+const CATEGORY_URL_SLUG_BY_LEVEL_ONE: Record<string, string> = {
+  vin: 'vin',
+  sprit: 'sprit',
+};
+
+const PERCENTAGE_DIVISOR = 100;
+const ZERO_VALUE = 0;
+const PRICE_DECIMALS = 2;
+const STANDARD_GLASS_DECIMALS = 1;
+const NOT_FOUND_INDEX = -1;
+const FIRST_CALENDAR_INDEX = 0;
+const NEXT_DAY_OFFSET = 1;
+
+function matchesAnyKeyword(text: string, keywords: string[]): boolean {
   return keywords.some((keyword) => {
-    const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const pattern = new RegExp(`(^|[^a-zåäöé])${escaped}([^a-zåäöé]|$)`, 'i');
-    return pattern.test(text);
+    const escapedKeyword = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const keywordPattern = new RegExp(`(^|[^a-zåäöé])${escapedKeyword}([^a-zåäöé]|$)`, 'i');
+    return keywordPattern.test(text);
   });
 }
 
-export function getBeverageEmoji_(product: SystembolagetProduct): string {
+export function getBeverageEmoji(product: SystembolagetProduct): string {
   const categoryText = [
     product.categoryLevel1,
     product.categoryLevel2,
@@ -78,222 +116,295 @@ export function getBeverageEmoji_(product: SystembolagetProduct): string {
     .join(' ')
     .toLowerCase();
 
-  if (matchesAnyKeyword_(categoryText, SPARKLING_KEYWORDS)) return '🍾';
-  if (matchesAnyKeyword_(categoryText, BEER_KEYWORDS)) return '🍺';
-  if (matchesAnyKeyword_(categoryText, SPIRITS_KEYWORDS)) return '🥃';
-  if (matchesAnyKeyword_(categoryText, WINE_KEYWORDS)) return '🍷';
-  if (matchesAnyKeyword_(categoryText, CIDER_KEYWORDS)) return '🍏';
-  if (matchesAnyKeyword_(categoryText, NON_ALCOHOLIC_KEYWORDS)) return '🥤';
-
-  return CONFIG.DEFAULT_RELEASE_EMOJI;
+  const matchedMapping = CATEGORY_EMOJI_MAPPINGS.find((mapping) =>
+    matchesAnyKeyword(categoryText, mapping.keywords)
+  );
+  return matchedMapping ? matchedMapping.emoji : CONFIG.defaultReleaseEmoji;
 }
 
-export function getEventTitle_(product: SystembolagetProduct, entity?: WatchedEntityConfig): string {
-  const name = getProductName_(product);
+export function getEventTitle(product: SystembolagetProduct, entity?: WatchedEntityConfig): string {
+  const productName = getProductName(product);
   if (entity?.eventPrefix) {
-    return `${entity.eventPrefix}${name}`;
+    return `${entity.eventPrefix}${productName}`;
   }
 
-  const emoji = getBeverageEmoji_(product);
-  return `${emoji} ${CONFIG.RELEASE_PREFIX}${name}`;
+  const emoji = getBeverageEmoji(product);
+  return `${emoji} ${CONFIG.releasePrefix}${productName}`;
 }
 
-export function getCalendar_(): GoogleAppsScript.Calendar.Calendar {
-  const calendars = CalendarApp.getCalendarsByName(CONFIG.CALENDAR_NAME);
-  if (calendars.length > 0) return calendars[0];
+export function getOrCreateCalendar(): GoogleAppsScript.Calendar.Calendar {
+  const calendarName = CONFIG.calendarName;
+  const matchingCalendars = CalendarApp.getCalendarsByName(calendarName);
+  if (matchingCalendars.length > ZERO_VALUE) {
+    return matchingCalendars[FIRST_CALENDAR_INDEX];
+  }
 
-  Logger.log(`Calendar "${CONFIG.CALENDAR_NAME}" does not exist. Creating it.`);
-  return CalendarApp.createCalendar(CONFIG.CALENDAR_NAME);
+  Logger.log(`Calendar "${calendarName}" does not exist. Creating it.`);
+  return CalendarApp.createCalendar(calendarName);
 }
 
-export function createMarker_(productNumber: string, date: Date | null): string {
-  return `[SB-CALENDAR:${productNumber}:${formatDate_(date)}]`;
+export function createEventMarker(productNumber: string, date: Date | null): string {
+  return `[SB-CALENDAR:${productNumber}:${formatDate(date)}]`;
 }
 
-export function eventExists_(
+export function doesEventExist(
   calendar: GoogleAppsScript.Calendar.Calendar | null,
   date: Date,
   marker: string
 ): boolean {
-  if (!calendar) return false;
+  if (!calendar) {
+    return false;
+  }
 
-  const start = new Date(date);
-  start.setHours(0, 0, 0, 0);
+  const dayStart = new Date(date);
+  dayStart.setHours(ZERO_VALUE, ZERO_VALUE, ZERO_VALUE, ZERO_VALUE);
 
-  const end = new Date(date);
-  end.setDate(end.getDate() + 1);
-  end.setHours(0, 0, 0, 0);
+  const dayEnd = new Date(date);
+  dayEnd.setDate(dayEnd.getDate() + NEXT_DAY_OFFSET);
+  dayEnd.setHours(ZERO_VALUE, ZERO_VALUE, ZERO_VALUE, ZERO_VALUE);
 
-  return calendar.getEvents(start, end).some((event) => (event.getDescription() || '').indexOf(marker) !== -1);
+  return calendar
+    .getEvents(dayStart, dayEnd)
+    .some((event) => (event.getDescription() || '').indexOf(marker) !== NOT_FOUND_INDEX);
 }
 
-export function createCalendarEvent_(
-  calendar: GoogleAppsScript.Calendar.Calendar | null,
-  product: SystembolagetProduct,
-  launchDate: Date,
-  entity?: WatchedEntityConfig,
-  dryRun = false
-): void {
-  const productNumber = getProductNumber_(product);
-  const title = getEventTitle_(product, entity);
+export interface CreateCalendarEventRequest {
+  calendar: GoogleAppsScript.Calendar.Calendar | null;
+  product: SystembolagetProduct;
+  launchDate: Date;
+  entity?: WatchedEntityConfig;
+  isDryRun?: boolean;
+}
 
-  const start = new Date(launchDate);
-  start.setHours(CONFIG.RELEASE_START_HOUR, CONFIG.RELEASE_START_MINUTE, 0, 0);
+export function createCalendarEvent(request: CreateCalendarEventRequest): void {
+  const isDryRun = request.isDryRun === true;
+  const productNumber = getProductNumber(request.product);
+  const eventTitle = getEventTitle(request.product, request.entity);
 
-  const end = new Date(launchDate);
-  end.setHours(CONFIG.RELEASE_END_HOUR, CONFIG.RELEASE_END_MINUTE, 0, 0);
+  const eventStart = new Date(request.launchDate);
+  eventStart.setHours(
+    CONFIG.releaseStartHour,
+    CONFIG.releaseStartMinute,
+    ZERO_VALUE,
+    ZERO_VALUE
+  );
 
-  if (dryRun) {
-    Logger.log(`[DRY-RUN] WOULD CREATE EVENT: ${formatDate_(launchDate)} ${title} (${productNumber})`);
+  const eventEnd = new Date(request.launchDate);
+  eventEnd.setHours(
+    CONFIG.releaseEndHour,
+    CONFIG.releaseEndMinute,
+    ZERO_VALUE,
+    ZERO_VALUE
+  );
+
+  if (isDryRun) {
+    Logger.log(
+      `[DRY-RUN] WOULD CREATE EVENT: ${formatDate(request.launchDate)} ${eventTitle} (${productNumber})`
+    );
     return;
   }
 
-  if (!calendar) {
+  if (!request.calendar) {
     throw new Error('Calendar instance is missing for live event creation.');
   }
 
-  calendar.createEvent(title, start, end, {
-    location: CONFIG.LOCATION,
-    description: buildDescription_(product, entity),
+  request.calendar.createEvent(eventTitle, eventStart, eventEnd, {
+    location: CONFIG.location,
+    description: buildEventDescription(request.product, request.entity),
   });
 
-  Logger.log(`CREATED: ${formatDate_(launchDate)} ${title} (${productNumber})`);
+  Logger.log(`CREATED: ${formatDate(request.launchDate)} ${eventTitle} (${productNumber})`);
 }
 
-function buildDescription_(product: SystembolagetProduct, entity?: WatchedEntityConfig): string {
+function buildEventDescription(
+  product: SystembolagetProduct,
+  entity?: WatchedEntityConfig
+): string {
   const lines: string[] = [];
 
-  const displayName = entity ? getEntityDisplayName_(entity) : '';
-  const producerName = getProducerName_(product) || displayName;
-  if (producerName) lines.push(producerName);
+  const displayName = entity ? getEntityDisplayName(entity) : '';
+  const producerName = getProducerName(product) || displayName;
+  if (producerName) {
+    lines.push(producerName);
+  }
 
-  const productNameThin = getProductNameThin_(product);
-  if (productNameThin) lines.push(productNameThin);
+  const thinName = getProductNameThin(product);
+  if (thinName) {
+    lines.push(thinName);
+  }
 
-  if (producerName || productNameThin) lines.push('');
+  if (producerName || thinName) {
+    lines.push('');
+  }
 
-  const category = getCategory_(product);
-  if (category) lines.push(category, '');
+  const categoryLabel = getProductCategory(product);
+  if (categoryLabel) {
+    lines.push(categoryLabel, '');
+  }
 
-  const price = getPrice_(product);
-  if (price) lines.push(`${price} kr`);
+  const priceLabel = getFormattedPrice(product);
+  if (priceLabel) {
+    lines.push(`${priceLabel} kr`);
+  }
 
-  const productNumber = getProductNumber_(product);
-  if (productNumber) lines.push(`No. ${productNumber}`);
+  const productNumber = getProductNumber(product);
+  if (productNumber) {
+    lines.push(`No. ${productNumber}`);
+  }
 
-  const packageText = getPackageText_(product);
-  if (packageText) lines.push(packageText);
+  const packageLabel = getPackageDescription(product);
+  if (packageLabel) {
+    lines.push(packageLabel);
+  }
 
-  const alcohol = getAlcohol_(product);
-  if (alcohol) lines.push(`${alcohol} % vol.`);
+  const alcoholLabel = getFormattedAlcohol(product);
+  if (alcoholLabel) {
+    lines.push(`${alcoholLabel} % vol.`);
+  }
 
-  const standardGlasses = getStandardGlasses_(product);
-  if (standardGlasses) lines.push(`${standardGlasses} standard glasses`);
+  const standardGlassesLabel = getFormattedStandardGlasses(product);
+  if (standardGlassesLabel) {
+    lines.push(`${standardGlassesLabel} standard glasses`);
+  }
 
   lines.push('');
 
-  const taste = getTaste_(product);
-  if (taste) lines.push(taste, '');
+  const tasteDescription = getTasteDescription(product);
+  if (tasteDescription) {
+    lines.push(tasteDescription, '');
+  }
 
-  const usage = getUsage_(product);
-  if (usage) lines.push(usage, '');
+  const usageDescription = getUsageDescription(product);
+  if (usageDescription) {
+    lines.push(usageDescription, '');
+  }
 
-  const url = getProductUrl_(product);
-  if (url) lines.push(url);
+  const productUrl = getProductUrl(product);
+  if (productUrl) {
+    lines.push(productUrl);
+  }
 
-  lines.push('', createMarker_(productNumber, getLaunchDate_(product)));
-
+  lines.push('', createEventMarker(productNumber, getLaunchDate(product)));
   return lines.join('\n');
 }
 
-export function getCategory_(product: SystembolagetProduct): string {
-  return [product.categoryLevel1, product.categoryLevel2, product.categoryLevel3, product.categoryLevel4]
-    .map((val) => (val ? String(val).trim() : ''))
+export function getProductCategory(product: SystembolagetProduct): string {
+  return [
+    product.categoryLevel1,
+    product.categoryLevel2,
+    product.categoryLevel3,
+    product.categoryLevel4,
+  ]
+    .map((level) => (level ? String(level).trim() : ''))
     .filter(Boolean)
     .join(' > ');
 }
 
-function getPrice_(product: SystembolagetProduct): string {
-  const rawValue = product.priceInclVat ?? product.PriceInclVat ?? product.price ?? product.Price;
-  if (rawValue === null || rawValue === undefined) return '';
-
-  const stringValue = String(rawValue).trim();
-  if (!stringValue) return '';
-
-  const num = Number(stringValue);
-  if (!Number.isFinite(num)) return stringValue;
-
-  return num.toFixed(2).replace('.', ',');
-}
-
-function getPackageText_(product: SystembolagetProduct): string {
-  const packaging = product.bottleText || product.BottleText || product.packaging || product.Packaging || '';
-  const volumeText = product.volumeText || product.VolumeText || '';
-  const volume = product.volume || product.Volume || '';
-  const volumePart = volumeText || (volume ? `${Number(volume)} ml` : '');
-
-  if (packaging && volumePart) return `${packaging} ${volumePart}`;
-  return packaging || volumePart || '';
-}
-
-function getAlcohol_(product: SystembolagetProduct): string {
-  const rawValue = product.alcoholPercentage ?? product.AlcoholPercentage ?? product.alcohol ?? product.Alcohol ?? null;
-  if (rawValue === null || rawValue === undefined || String(rawValue).trim() === '') return '';
-
-  const num = Number(rawValue);
-  if (!Number.isFinite(num)) return String(rawValue);
-
-  return String(num).replace('.', ',');
-}
-
-function getStandardGlasses_(product: SystembolagetProduct): string {
-  const rawValue =
-    product.standardGlasses ?? product.StandardGlasses ?? product.standardGlass ?? product.StandardGlass ?? null;
-  if (rawValue !== null && rawValue !== undefined && String(rawValue).trim() !== '') {
-    const num = Number(rawValue);
-    return Number.isFinite(num) ? num.toFixed(1).replace('.', ',') : String(rawValue);
+function getFormattedPrice(product: SystembolagetProduct): string {
+  const rawPrice = product.priceInclVat ?? product.PriceInclVat ?? product.price ?? product.Price;
+  if (rawPrice === null || rawPrice === undefined) {
+    return '';
   }
 
-  const alcohol = Number(product.alcoholPercentage ?? product.AlcoholPercentage ?? 0);
-  const volume = Number(product.volume ?? product.Volume ?? 0);
-  if (!alcohol || !volume) return '';
+  const trimmedPrice = String(rawPrice).trim();
+  if (!trimmedPrice) {
+    return '';
+  }
 
-  const totalGrams = volume * (alcohol / 100) * CONFIG.GRAMS_PER_ALCOHOL_PERCENT_AND_ML;
-  const glasses = totalGrams / CONFIG.GRAMS_PER_STANDARD_GLASS;
+  const numericPrice = Number(trimmedPrice);
+  if (!Number.isFinite(numericPrice)) {
+    return trimmedPrice;
+  }
 
-  return glasses.toFixed(1).replace('.', ',');
+  return numericPrice.toFixed(PRICE_DECIMALS).replace('.', ',');
 }
 
-function getTaste_(product: SystembolagetProduct): string {
-  return product.taste || product.Taste || product.tasteDescription || product.TasteDescription || '';
+function getPackageDescription(product: SystembolagetProduct): string {
+  const packaging = String(
+    product.bottleText || product.BottleText || product.packaging || product.Packaging || ''
+  ).trim();
+  const volumeText = String(product.volumeText || product.VolumeText || '').trim();
+  const rawVolume = Number(product.volume || product.Volume || ZERO_VALUE);
+  const volumeLabel = volumeText || (rawVolume > ZERO_VALUE ? `${rawVolume} ml` : '');
+
+  if (packaging && volumeLabel) {
+    return `${packaging} ${volumeLabel}`;
+  }
+
+  return packaging || volumeLabel;
 }
 
-function getUsage_(product: SystembolagetProduct): string {
-  return product.usage || product.Usage || '';
+function getFormattedAlcohol(product: SystembolagetProduct): string {
+  const rawAlcohol =
+    product.alcoholPercentage ?? product.AlcoholPercentage ?? product.alcohol ?? product.Alcohol ?? null;
+  if (rawAlcohol === null || rawAlcohol === undefined || String(rawAlcohol).trim() === '') {
+    return '';
+  }
+
+  const numericAlcohol = Number(rawAlcohol);
+  if (!Number.isFinite(numericAlcohol)) {
+    return String(rawAlcohol);
+  }
+
+  return String(numericAlcohol).replace('.', ',');
 }
 
-function getUrlCategorySlug_(product: SystembolagetProduct): string {
-  const level1 = String(product.categoryLevel1 || '').trim().toLowerCase();
-  if (level1 === 'vin') return 'vin';
-  if (level1 === 'sprit') return 'sprit';
-  if (level1.includes('cider')) return 'cider-blanddrycker';
-  if (level1.includes('alkoholfritt')) return 'alkoholfritt';
+function getFormattedStandardGlasses(product: SystembolagetProduct): string {
+  const rawGlasses =
+    product.standardGlasses ??
+    product.StandardGlasses ??
+    product.standardGlass ??
+    product.StandardGlass ??
+    null;
+
+  if (rawGlasses !== null && rawGlasses !== undefined && String(rawGlasses).trim() !== '') {
+    const numericGlasses = Number(rawGlasses);
+    return Number.isFinite(numericGlasses)
+      ? numericGlasses.toFixed(STANDARD_GLASS_DECIMALS).replace('.', ',')
+      : String(rawGlasses);
+  }
+
+  const alcoholPercentage = Number(product.alcoholPercentage ?? product.AlcoholPercentage ?? ZERO_VALUE);
+  const volumeMilliliters = Number(product.volume ?? product.Volume ?? ZERO_VALUE);
+  if (!alcoholPercentage || !volumeMilliliters) {
+    return '';
+  }
+
+  const totalAlcoholGrams =
+    volumeMilliliters *
+    (alcoholPercentage / PERCENTAGE_DIVISOR) *
+    CONFIG.gramsPerAlcoholPercentAndMl;
+  const calculatedGlasses = totalAlcoholGrams / CONFIG.gramsPerStandardGlass;
+
+  return calculatedGlasses.toFixed(STANDARD_GLASS_DECIMALS).replace('.', ',');
+}
+
+function getTasteDescription(product: SystembolagetProduct): string {
+  return String(
+    product.taste || product.Taste || product.tasteDescription || product.TasteDescription || ''
+  ).trim();
+}
+
+function getUsageDescription(product: SystembolagetProduct): string {
+  return String(product.usage || product.Usage || '').trim();
+}
+
+function getUrlCategorySlug(product: SystembolagetProduct): string {
+  const normalizedLevelOne = String(product.categoryLevel1 || '').trim().toLowerCase();
+  if (CATEGORY_URL_SLUG_BY_LEVEL_ONE[normalizedLevelOne]) {
+    return CATEGORY_URL_SLUG_BY_LEVEL_ONE[normalizedLevelOne];
+  }
+  if (normalizedLevelOne.includes('cider')) {
+    return 'cider-blanddrycker';
+  }
+  if (normalizedLevelOne.includes('alkoholfritt')) {
+    return 'alkoholfritt';
+  }
   return 'ol';
 }
 
-function getProductUrl_(product: SystembolagetProduct): string {
-  const directUrl = product.productUrl || product.ProductUrl || product.url || product.Url || '';
-  if (directUrl) return directUrl;
-
-  const productNumber = getProductNumber_(product);
-  if (!productNumber) return '';
-
-  const categorySlug = getUrlCategorySlug_(product);
-  return `https://www.systembolaget.se/produkt/${categorySlug}/${slugify_(getProductName_(product))}-${encodeURIComponent(productNumber)}/`;
-}
-
-function slugify_(text: string): string {
-  return String(text)
+function slugifyText(inputText: string): string {
+  return String(inputText)
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -302,4 +413,22 @@ function slugify_(text: string): string {
     .replace(/ö/g, 'o')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
+}
+
+function getProductUrl(product: SystembolagetProduct): string {
+  const directUrl = String(
+    product.productUrl || product.ProductUrl || product.url || product.Url || ''
+  ).trim();
+  if (directUrl) {
+    return directUrl;
+  }
+
+  const productNumber = getProductNumber(product);
+  if (!productNumber) {
+    return '';
+  }
+
+  const categorySlug = getUrlCategorySlug(product);
+  const productSlug = slugifyText(getProductName(product));
+  return `https://www.systembolaget.se/produkt/${categorySlug}/${productSlug}-${encodeURIComponent(productNumber)}/`;
 }

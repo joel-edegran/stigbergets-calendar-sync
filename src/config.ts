@@ -1,104 +1,119 @@
-export interface WatchedEntityConfig {
-  id: string;
-  searchQuery: string;
-  folderName: string;
-  enabled: boolean;
-  calendarSync?: boolean;
-  saveImage?: boolean;
-  displayName?: string;
-  eventPrefix?: string;
-}
+import { ImageImportEntityConfig, WatchedEntityConfig } from './types';
+
+const SECONDS_PER_HOUR = 3600;
+const HOURS_PER_TOKEN_CACHE = 3;
+const TOKEN_REFRESH_BUFFER_SECONDS = 300;
+const MAXIMUM_CACHE_TTL_SECONDS = 21600;
+const MINIMUM_CACHE_TTL_SECONDS = 60;
+const DEFAULT_PAGE_SIZE = 30;
+const MAXIMUM_PAGES = 100;
+const DEFAULT_RELEASE_START_HOUR = 10;
+const DEFAULT_RELEASE_START_MINUTE = 0;
+const DEFAULT_RELEASE_END_HOUR = 19;
+const DEFAULT_RELEASE_END_MINUTE = 0;
+const DEFAULT_DAILY_LOOKBACK_DAYS = 7;
+const GRAMS_PER_ALCOHOL_PERCENT_AND_ML = 0.789;
+const GRAMS_PER_STANDARD_GLASS = 12;
 
 export const WATCHED_ENTITIES: WatchedEntityConfig[] = [
   {
-    id: 'stigbergets',
+    identifier: 'stigbergets',
     searchQuery: 'stigberget',
     folderName: 'Stigbergets',
-    enabled: true,
-    calendarSync: true,
-    saveImage: true,
+    isEnabled: true,
+    hasCalendarSync: true,
+    hasImageSave: true,
   },
   {
-    id: 'ardbeg',
+    identifier: 'ardbeg',
     searchQuery: 'ardbeg',
     folderName: 'Ardbeg',
     displayName: 'Ardbeg',
-    enabled: true,
-    calendarSync: true,
-    saveImage: true,
+    isEnabled: true,
+    hasCalendarSync: true,
+    hasImageSave: true,
   },
   {
-    id: 'big-peat',
+    identifier: 'big-peat',
     searchQuery: 'big peat',
     folderName: 'Big Peat',
     displayName: 'Big Peat',
-    enabled: true,
-    calendarSync: true,
-    saveImage: true,
+    isEnabled: true,
+    hasCalendarSync: true,
+    hasImageSave: true,
   },
 ];
 
-export const IMAGE_IMPORT_ENTITIES: WatchedEntityConfig[] = [
+export const IMAGE_IMPORT_ENTITIES: ImageImportEntityConfig[] = [
   {
-    id: 'stigbergets',
+    identifier: 'stigbergets',
     searchQuery: 'stigberget',
     folderName: 'Stigbergets',
-    enabled: true,
+    isEnabled: true,
   },
 ];
 
 export const TEST_SEARCH_QUERY = 'ardbeg';
 
 export const CONFIG = {
-  API_URL: 'https://api-extern.systembolaget.se/sb-api-ecommerce/v1/productsearch/search',
-  DROPBOX_TOKEN_URL: 'https://api.dropboxapi.com/oauth2/token',
-  DROPBOX_TOKEN_CACHE_KEY: 'DROPBOX_CACHED_ACCESS_TOKEN',
-  DROPBOX_TOKEN_CACHE_SECONDS: 10800,
-  DROPBOX_TOKEN_REFRESH_BUFFER_SECONDS: 300,
-  WATCHED_ENTITIES,
-  IMAGE_IMPORT_ENTITIES,
-  TEST_SEARCH_QUERY,
-  DROPBOX_FOLDER: '/Photos',
-  PAGE_SIZE: 30,
-  MAX_PAGES: 100,
-  CALENDAR_NAME: 'Systembolaget',
-  RELEASE_START_HOUR: 10,
-  RELEASE_START_MINUTE: 0,
-  RELEASE_END_HOUR: 19,
-  RELEASE_END_MINUTE: 0,
-  LOCATION: 'Systembolaget',
-  RELEASE_PREFIX: 'Release: ',
-  DEFAULT_RELEASE_EMOJI: '🛒',
-  SKIP_EXISTING_EVENTS: true,
-  ENABLE_DROPBOX_UPLOAD: true,
-  DAILY_LOOKBACK_DAYS: 7,
-  LOG_SEPARATOR: '========================================',
-  LOG_SUB_SEPARATOR: '----------------------------------------',
-  ENABLE_EMAIL_NOTIFICATIONS: true,
-  GRAMS_PER_ALCOHOL_PERCENT_AND_ML: 0.789,
-  GRAMS_PER_STANDARD_GLASS: 12,
+  apiUrl: 'https://api-extern.systembolaget.se/sb-api-ecommerce/v1/productsearch/search',
+  dropboxTokenUrl: 'https://api.dropboxapi.com/oauth2/token',
+  dropboxTokenCacheKey: 'DROPBOX_CACHED_ACCESS_TOKEN',
+  dropboxTokenCacheSeconds: HOURS_PER_TOKEN_CACHE * SECONDS_PER_HOUR,
+  dropboxTokenRefreshBufferSeconds: TOKEN_REFRESH_BUFFER_SECONDS,
+  minimumCacheTtlSeconds: MINIMUM_CACHE_TTL_SECONDS,
+  maximumCacheTtlSeconds: MAXIMUM_CACHE_TTL_SECONDS,
+  watchedEntities: WATCHED_ENTITIES,
+  imageImportEntities: IMAGE_IMPORT_ENTITIES,
+  testSearchQuery: TEST_SEARCH_QUERY,
+  dropboxFolder: '/Photos',
+  pageSize: DEFAULT_PAGE_SIZE,
+  maxPages: MAXIMUM_PAGES,
+  calendarName: 'Systembolaget',
+  releaseStartHour: DEFAULT_RELEASE_START_HOUR,
+  releaseStartMinute: DEFAULT_RELEASE_START_MINUTE,
+  releaseEndHour: DEFAULT_RELEASE_END_HOUR,
+  releaseEndMinute: DEFAULT_RELEASE_END_MINUTE,
+  location: 'Systembolaget',
+  releasePrefix: 'Release: ',
+  defaultReleaseEmoji: '🛒',
+  shouldSkipExistingEvents: true,
+  isDropboxUploadEnabled: true,
+  dailyLookbackDays: DEFAULT_DAILY_LOOKBACK_DAYS,
+  logSeparator: '========================================',
+  logSubSeparator: '----------------------------------------',
+  areEmailNotificationsEnabled: true,
+  gramsPerAlcoholPercentAndMl: GRAMS_PER_ALCOHOL_PERCENT_AND_ML,
+  gramsPerStandardGlass: GRAMS_PER_STANDARD_GLASS,
 };
 
-function getScriptProperties_(): GoogleAppsScript.Properties.Properties {
+export interface DropboxCredentials {
+  refreshToken: string;
+  appKey: string;
+  appSecret: string;
+}
+
+export interface ConfigValidationOptions {
+  requiresDropbox?: boolean;
+  requiresEmail?: boolean;
+}
+
+function getScriptProperties(): GoogleAppsScript.Properties.Properties {
   return PropertiesService.getScriptProperties();
 }
 
-export function getApiKey_(): string {
-  const apiKey = getScriptProperties_().getProperty('SYSTEMBOLAGET_API_KEY');
+export function getApiKey(): string {
+  const apiKey = getScriptProperties().getProperty('SYSTEMBOLAGET_API_KEY');
   if (!apiKey) {
     throw new Error(
-      'Script Property "SYSTEMBOLAGET_API_KEY" is missing.\n\nGo to Project Settings → Script Properties and add the API key there.'
+      'Script Property "SYSTEMBOLAGET_API_KEY" is missing.\n\nGo to Project Settings -> Script Properties and add the API key there.'
     );
   }
   return apiKey.trim();
 }
 
-function getRequiredDropboxOAuthConfig_(): {
-  refreshToken: string;
-  appKey: string;
-  appSecret: string;
-} {
-  const properties = getScriptProperties_();
+export function getDropboxCredentials(): DropboxCredentials {
+  const properties = getScriptProperties();
   const refreshToken = (properties.getProperty('DROPBOX_REFRESH_TOKEN') || '').trim();
   const appKey = (properties.getProperty('DROPBOX_APP_KEY') || '').trim();
   const appSecret = (properties.getProperty('DROPBOX_APP_SECRET') || '').trim();
@@ -112,146 +127,96 @@ function getRequiredDropboxOAuthConfig_(): {
   return { refreshToken, appKey, appSecret };
 }
 
-function requestRefreshedDropboxToken_(): { accessToken: string; expiresInSeconds: number } {
-  const { refreshToken, appKey, appSecret } = getRequiredDropboxOAuthConfig_();
-
-  const response = UrlFetchApp.fetch(CONFIG.DROPBOX_TOKEN_URL, {
-    method: 'post',
-    muteHttpExceptions: true,
-    payload: {
-      grant_type: 'refresh_token',
-      refresh_token: refreshToken,
-      client_id: appKey,
-      client_secret: appSecret,
-    },
-  });
-
-  const statusCode = response.getResponseCode();
-  const bodyText = response.getContentText();
-  if (statusCode < 200 || statusCode >= 300) {
-    throw new Error(`Dropbox token refresh failed with HTTP ${statusCode}: ${bodyText}`);
-  }
-
-  const parsed = JSON.parse(bodyText);
-  const accessToken = String(parsed.access_token || '').trim();
-  if (!accessToken) {
-    throw new Error('Dropbox token response did not include an access_token.');
-  }
-
-  const rawExpiresIn = Number(parsed.expires_in);
-  const expiresInSeconds =
-    Number.isFinite(rawExpiresIn) && rawExpiresIn > 0
-      ? rawExpiresIn
-      : CONFIG.DROPBOX_TOKEN_CACHE_SECONDS;
-
-  return { accessToken, expiresInSeconds };
+export function getDropboxFolderPath(): string {
+  const configuredFolder = getScriptProperties().getProperty('DROPBOX_FOLDER');
+  return configuredFolder ? configuredFolder.trim() : CONFIG.dropboxFolder;
 }
 
-export function getDropboxAccessToken_(forceRefresh = false): string {
-  const cache = CacheService.getScriptCache();
-
-  if (!forceRefresh) {
-    const cachedToken = cache.get(CONFIG.DROPBOX_TOKEN_CACHE_KEY);
-    if (cachedToken) {
-      return cachedToken.trim();
-    }
-  }
-
-  const { accessToken, expiresInSeconds } = requestRefreshedDropboxToken_();
-  const ttlSeconds = Math.max(60, expiresInSeconds - CONFIG.DROPBOX_TOKEN_REFRESH_BUFFER_SECONDS);
-  cache.put(CONFIG.DROPBOX_TOKEN_CACHE_KEY, accessToken, Math.min(ttlSeconds, 21600));
-
-  return accessToken;
-}
-
-export function getDropboxFolder_(): string {
-  const value = getScriptProperties_().getProperty('DROPBOX_FOLDER');
-  return value ? value.trim() : CONFIG.DROPBOX_FOLDER;
-}
-
-export function getNotificationEmail_(): string {
-  const email = getScriptProperties_().getProperty('NOTIFICATION_EMAIL');
+export function getNotificationEmail(): string {
+  const email = getScriptProperties().getProperty('NOTIFICATION_EMAIL');
   if (!email) {
     throw new Error(
-      'Script Property "NOTIFICATION_EMAIL" is missing.\n\nGo to Project Settings → Script Properties and add the notification email there.'
+      'Script Property "NOTIFICATION_EMAIL" is missing.\n\nGo to Project Settings -> Script Properties and add the notification email there.'
     );
   }
   return email.trim();
 }
 
-export function isEntityEnabled_(entity: WatchedEntityConfig): boolean {
-  return entity.enabled === true;
+export function isEntityEnabled(entity: ImageImportEntityConfig): boolean {
+  return entity.isEnabled === true;
 }
 
-export function shouldSyncCalendar_(entity: WatchedEntityConfig): boolean {
-  return isEntityEnabled_(entity) && entity.calendarSync === true;
+export function canSyncCalendar(entity: WatchedEntityConfig): boolean {
+  return isEntityEnabled(entity) && entity.hasCalendarSync === true;
 }
 
-export function shouldSaveImage_(entity: WatchedEntityConfig): boolean {
-  return isEntityEnabled_(entity) && entity.saveImage === true;
+export function canSaveImage(entity: WatchedEntityConfig): boolean {
+  return isEntityEnabled(entity) && entity.hasImageSave === true;
 }
 
-export function getWatchedEntities_(): WatchedEntityConfig[] {
-  return CONFIG.WATCHED_ENTITIES.filter(isEntityEnabled_);
+export function getEnabledWatchedEntities(): WatchedEntityConfig[] {
+  return CONFIG.watchedEntities.filter(isEntityEnabled);
 }
 
-export function getImageImportEntities_(): WatchedEntityConfig[] {
-  return CONFIG.IMAGE_IMPORT_ENTITIES.filter(isEntityEnabled_);
+export function getEnabledImageImportEntities(): ImageImportEntityConfig[] {
+  return CONFIG.imageImportEntities.filter(isEntityEnabled);
 }
 
-export function getEntityDisplayName_(entity: WatchedEntityConfig): string {
+export function getEntityDisplayName(entity: ImageImportEntityConfig): string {
   return entity.displayName?.trim() || entity.folderName;
 }
 
-export function buildTestEntity_(searchQuery: string): WatchedEntityConfig {
-  const trimmed = String(searchQuery || '').trim();
-  if (!trimmed) {
-    throw new Error('CONFIG.TEST_SEARCH_QUERY is empty.');
+export function buildTestEntity(searchQuery: string): WatchedEntityConfig {
+  const trimmedQuery = String(searchQuery || '').trim();
+  if (!trimmedQuery) {
+    throw new Error('CONFIG.testSearchQuery is empty.');
   }
 
-  const matchedEntity = CONFIG.WATCHED_ENTITIES.find(
+  const matchedEntity = CONFIG.watchedEntities.find(
     (entity) =>
-      entity.searchQuery.toLowerCase() === trimmed.toLowerCase() ||
-      entity.id.toLowerCase() === trimmed.toLowerCase()
+      entity.searchQuery.toLowerCase() === trimmedQuery.toLowerCase() ||
+      entity.identifier.toLowerCase() === trimmedQuery.toLowerCase()
   );
 
   if (matchedEntity) {
     return {
       ...matchedEntity,
-      searchQuery: trimmed,
-      enabled: true,
-      calendarSync: matchedEntity.calendarSync ?? true,
-      saveImage: matchedEntity.saveImage ?? true,
+      searchQuery: trimmedQuery,
+      isEnabled: true,
+      hasCalendarSync: matchedEntity.hasCalendarSync ?? true,
+      hasImageSave: matchedEntity.hasImageSave ?? true,
     };
   }
 
-  const normalizedLabel = trimmed
+  const normalizedLabel = trimmedQuery
     .split(/\s+/)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
     .join(' ');
 
   return {
-    id: trimmed.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'test-entity',
-    searchQuery: trimmed,
+    identifier: trimmedQuery.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'test-entity',
+    searchQuery: trimmedQuery,
     folderName: normalizedLabel,
     displayName: normalizedLabel,
-    enabled: true,
-    calendarSync: true,
-    saveImage: true,
+    isEnabled: true,
+    hasCalendarSync: true,
+    hasImageSave: true,
   };
 }
 
-export function validateConfig_(options?: { requireDropbox?: boolean; requireEmail?: boolean }): void {
-  getApiKey_();
-  if (!CONFIG.API_URL) throw new Error('CONFIG.API_URL is missing.');
-
-  const checkDropbox = options?.requireDropbox ?? CONFIG.ENABLE_DROPBOX_UPLOAD;
-  if (checkDropbox) {
-    getRequiredDropboxOAuthConfig_();
+export function validateConfig(options?: ConfigValidationOptions): void {
+  getApiKey();
+  if (!CONFIG.apiUrl) {
+    throw new Error('CONFIG.apiUrl is missing.');
   }
 
-  const checkEmail = options?.requireEmail ?? CONFIG.ENABLE_EMAIL_NOTIFICATIONS;
-  if (checkEmail) {
-    getNotificationEmail_();
+  const shouldCheckDropbox = options?.requiresDropbox ?? CONFIG.isDropboxUploadEnabled;
+  if (shouldCheckDropbox) {
+    getDropboxCredentials();
+  }
+
+  const shouldCheckEmail = options?.requiresEmail ?? CONFIG.areEmailNotificationsEnabled;
+  if (shouldCheckEmail) {
+    getNotificationEmail();
   }
 }

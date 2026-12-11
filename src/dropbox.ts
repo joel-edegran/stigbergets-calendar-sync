@@ -1,59 +1,45 @@
-import { CONFIG, getDropboxAccessToken_, getDropboxFolder_ } from './config';
-import { isHttpSuccess_ } from './api';
+import { isHttpSuccess } from './api';
+import { CONFIG, getDropboxFolderPath } from './config';
+import { getDropboxAccessToken } from './dropboxAuthentication';
+import { buildProductImageFileName, sanitizeDisplaySegment } from './productImage';
+import { ImageUploadOptions } from './types';
 
 const DROPBOX_UPLOAD_URL = 'https://content.dropboxapi.com/2/files/upload';
 const DROPBOX_GET_METADATA_URL = 'https://api.dropboxapi.com/2/files/get_metadata';
 const HTTP_STATUS_UNAUTHORIZED = 401;
 const HTTP_STATUS_NOT_FOUND = 409;
-const DEFAULT_IMAGE_BASENAME = 'product-image';
-const DEFAULT_IMAGE_EXTENSION = 'png';
-const DEFAULT_DROPBOX_FOLDER = '/Photos';
+const MAXIMUM_AUTH_ATTEMPTS = 2;
+const FIRST_ATTEMPT_INDEX = 0;
 const FALLBACK_CATEGORY = 'Releases';
-const FALLBACK_DATE_LABEL = '0000-00-00';
 const YEAR_DATE_FORMAT = 'yyyy';
-const FULL_DATE_FORMAT = 'yyyy-MM-dd';
-const USER_AGENT = 'Mozilla/5.0';
+const DEFAULT_USER_AGENT = 'Mozilla/5.0';
 
-export interface DropboxUploadOptions {
-  overwrite?: boolean;
-  skipExisting?: boolean;
-}
-
-function cleanDisplaySegment_(value: string | null | undefined): string {
-  return String(value || '')
-    .replace(/[\\/:*?"<>|]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function normalizeRootFolder_(folderPath: string | null | undefined): string {
-  const cleaned = String(folderPath || '')
+function normalizeRootFolderPath(folderPath: string | null | undefined): string {
+  const cleanedPath = String(folderPath || '')
     .trim()
     .replace(/\\/g, '/')
     .replace(/\/+$/g, '');
 
-  if (!cleaned) return DEFAULT_DROPBOX_FOLDER;
-  return cleaned.startsWith('/') ? cleaned : `/${cleaned}`;
+  if (!cleanedPath) {
+    return CONFIG.dropboxFolder;
+  }
+
+  return cleanedPath.startsWith('/') ? cleanedPath : `/${cleanedPath}`;
 }
 
-function formatFolderSegment_(value: string): string {
-  const cleaned = String(value || '')
-    .replace(/[\\/:*?"<>|]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  if (!cleaned) return FALLBACK_CATEGORY;
-  return cleaned;
+function formatFolderSegment(value: string): string {
+  const cleanedSegment = sanitizeDisplaySegment(value);
+  return cleanedSegment || FALLBACK_CATEGORY;
 }
 
-function resolveCategoryFolderName_(categoryOrQuery: string): string {
+function resolveCategoryFolderName(categoryOrQuery: string): string {
   const normalizedInput = String(categoryOrQuery || '').trim().toLowerCase();
-  const entities: Array<{ searchQuery?: string; folderName?: string; displayName?: string }> = [
-    ...(CONFIG.WATCHED_ENTITIES || []),
-    ...(CONFIG.IMAGE_IMPORT_ENTITIES || []),
+  const knownEntities = [
+    ...(CONFIG.watchedEntities || []),
+    ...(CONFIG.imageImportEntities || []),
   ];
 
-  const matchedEntity = entities.find(
+  const matchedEntity = knownEntities.find(
     (entity) =>
       String(entity.searchQuery || '').trim().toLowerCase() === normalizedInput ||
       String(entity.folderName || '').trim().toLowerCase() === normalizedInput ||
@@ -61,72 +47,35 @@ function resolveCategoryFolderName_(categoryOrQuery: string): string {
   );
 
   if (matchedEntity?.folderName) {
-    return formatFolderSegment_(matchedEntity.folderName);
+    return formatFolderSegment(matchedEntity.folderName);
   }
 
-  return formatFolderSegment_(categoryOrQuery);
+  return formatFolderSegment(categoryOrQuery);
 }
 
-function resolveReleaseYear_(launchDate: Date | null): string {
-  if (launchDate && !isNaN(launchDate.getTime())) {
-    return Utilities.formatDate(launchDate, Session.getScriptTimeZone(), YEAR_DATE_FORMAT);
-  }
-  return Utilities.formatDate(new Date(), Session.getScriptTimeZone(), YEAR_DATE_FORMAT);
+function resolveReleaseYear(launchDate: Date | null): string {
+  const targetDate =
+    launchDate && !Number.isNaN(launchDate.getTime()) ? launchDate : new Date();
+  return Utilities.formatDate(targetDate, Session.getScriptTimeZone(), YEAR_DATE_FORMAT);
 }
 
-function formatLaunchDateLabel_(launchDate: Date | null): string {
-  if (!launchDate || isNaN(launchDate.getTime())) return FALLBACK_DATE_LABEL;
-  return Utilities.formatDate(launchDate, Session.getScriptTimeZone(), FULL_DATE_FORMAT);
-}
-
-function extractImageVariantName_(imageUrl: string, fallbackExtension: string): string {
-  const cleanExtension =
-    String(fallbackExtension || DEFAULT_IMAGE_EXTENSION)
-      .trim()
-      .toLowerCase()
-      .replace(/^\.+/, '') || DEFAULT_IMAGE_EXTENSION;
-
-  const withoutQuery = String(imageUrl || '').split('?')[0];
-  const rawFileName = withoutQuery.split('/').pop() || '';
-  const cleanedFileName = cleanDisplaySegment_(rawFileName);
-
-  if (!cleanedFileName) return `${DEFAULT_IMAGE_BASENAME}.${cleanExtension}`;
-  if (/\.[a-z0-9]+$/i.test(cleanedFileName)) return cleanedFileName;
-  return `${cleanedFileName}.${cleanExtension}`;
-}
-
-export function buildProductImageFileName_(
-  launchDate: Date | null,
-  producerName: string,
-  productNameThin: string,
-  imageUrl: string,
-  extension: string
-): string {
-  const datePart = formatLaunchDateLabel_(launchDate);
-  const producerPart = cleanDisplaySegment_(producerName);
-  const titlePart = cleanDisplaySegment_(productNameThin);
-  const variantPart = extractImageVariantName_(imageUrl, extension);
-
-  const segments = [datePart, producerPart, titlePart, variantPart].filter(Boolean);
-  return segments.join(' - ');
-}
-
-function buildDropboxPath_(fileName: string, category: string, launchDate: Date | null): string {
-  const rootFolder = normalizeRootFolder_(getDropboxFolder_());
-  const categoryFolder = resolveCategoryFolderName_(category || FALLBACK_CATEGORY);
-  const yearFolder = resolveReleaseYear_(launchDate);
-  const safeFileName = cleanDisplaySegment_(fileName) || `${DEFAULT_IMAGE_BASENAME}.${DEFAULT_IMAGE_EXTENSION}`;
+function buildDropboxPath(fileName: string, category: string, launchDate: Date | null): string {
+  const rootFolder = normalizeRootFolderPath(getDropboxFolderPath());
+  const categoryFolder = resolveCategoryFolderName(category || FALLBACK_CATEGORY);
+  const yearFolder = resolveReleaseYear(launchDate);
+  const safeFileName = sanitizeDisplaySegment(fileName) || 'product-image.png';
   return `${rootFolder}/${categoryFolder}/${yearFolder}/${safeFileName}`;
 }
 
-function dropboxFileExists_(dropboxPath: string): boolean {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const token = getDropboxAccessToken_(attempt > 0);
+function doesDropboxFileExist(dropboxPath: string): boolean {
+  for (let attemptIndex = FIRST_ATTEMPT_INDEX; attemptIndex < MAXIMUM_AUTH_ATTEMPTS; attemptIndex++) {
+    const isRetry = attemptIndex > FIRST_ATTEMPT_INDEX;
+    const accessToken = getDropboxAccessToken({ isForceRefresh: isRetry });
     const response = UrlFetchApp.fetch(DROPBOX_GET_METADATA_URL, {
       method: 'post',
       muteHttpExceptions: true,
       headers: {
-        Authorization: `Bearer ${token}`,
+        Authorization: `Bearer ${accessToken}`,
         'Content-Type': 'application/json',
       },
       payload: JSON.stringify({
@@ -135,9 +84,17 @@ function dropboxFileExists_(dropboxPath: string): boolean {
     });
 
     const statusCode = response.getResponseCode();
-    if (isHttpSuccess_(statusCode)) return true;
-    if (statusCode === HTTP_STATUS_NOT_FOUND) return false;
-    if (statusCode === HTTP_STATUS_UNAUTHORIZED && attempt === 0) continue;
+    if (isHttpSuccess(statusCode)) {
+      return true;
+    }
+
+    if (statusCode === HTTP_STATUS_NOT_FOUND) {
+      return false;
+    }
+
+    if (statusCode === HTTP_STATUS_UNAUTHORIZED && !isRetry) {
+      continue;
+    }
 
     throw new Error(
       `Dropbox metadata check failed for ${dropboxPath}: HTTP ${statusCode} - ${response.getContentText()}`
@@ -147,54 +104,63 @@ function dropboxFileExists_(dropboxPath: string): boolean {
   return false;
 }
 
-function fetchImageBlob_(imageUrl: string): GoogleAppsScript.Base.Blob {
+function downloadImageBlob(imageUrl: string): GoogleAppsScript.Base.Blob {
   const response = UrlFetchApp.fetch(imageUrl, {
     method: 'get',
     muteHttpExceptions: true,
     headers: {
-      'User-Agent': USER_AGENT,
+      'User-Agent': DEFAULT_USER_AGENT,
     },
   });
 
   const statusCode = response.getResponseCode();
-  if (!isHttpSuccess_(statusCode)) {
+  if (!isHttpSuccess(statusCode)) {
     throw new Error(`Failed to download image from ${imageUrl}: HTTP ${statusCode}`);
   }
 
   return response.getBlob();
 }
 
-export function uploadImageToDropbox_(
-  imageUrl: string,
-  fileName: string,
-  category: string = FALLBACK_CATEGORY,
-  launchDate: Date | null = null,
-  options: DropboxUploadOptions = {}
-): void {
-  if (!imageUrl) return;
+export interface UploadImageRequest {
+  imageUrl: string;
+  fileName: string;
+  category?: string;
+  launchDate?: Date | null;
+  options?: ImageUploadOptions;
+}
 
-  const dropboxPath = buildDropboxPath_(fileName, category, launchDate);
-  const overwrite = options.overwrite === true;
-  const skipExisting = options.skipExisting === true && !overwrite;
+export function uploadImageToDropbox(request: UploadImageRequest): void {
+  if (!request.imageUrl) {
+    return;
+  }
 
-  if (skipExisting && dropboxFileExists_(dropboxPath)) {
+  const dropboxPath = buildDropboxPath(
+    request.fileName,
+    request.category || FALLBACK_CATEGORY,
+    request.launchDate ?? null
+  );
+  const shouldOverwrite = request.options?.shouldOverwrite === true;
+  const shouldSkipExisting = request.options?.shouldSkipExisting === true && !shouldOverwrite;
+
+  if (shouldSkipExisting && doesDropboxFileExist(dropboxPath)) {
     Logger.log(`ALREADY EXISTS IN DROPBOX (SKIPPED): ${dropboxPath}`);
     return;
   }
 
-  const imageBlob = fetchImageBlob_(imageUrl);
-  const mode = overwrite ? 'overwrite' : 'add';
+  const imageBlob = downloadImageBlob(request.imageUrl);
+  const uploadMode = shouldOverwrite ? 'overwrite' : 'add';
 
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const token = getDropboxAccessToken_(attempt > 0);
+  for (let attemptIndex = FIRST_ATTEMPT_INDEX; attemptIndex < MAXIMUM_AUTH_ATTEMPTS; attemptIndex++) {
+    const isRetry = attemptIndex > FIRST_ATTEMPT_INDEX;
+    const accessToken = getDropboxAccessToken({ isForceRefresh: isRetry });
     const response = UrlFetchApp.fetch(DROPBOX_UPLOAD_URL, {
       method: 'post',
       muteHttpExceptions: true,
       headers: {
-        Authorization: `Bearer ${token}`,
+        Authorization: `Bearer ${accessToken}`,
         'Dropbox-API-Arg': JSON.stringify({
           path: dropboxPath,
-          mode,
+          mode: uploadMode,
           autorename: false,
           mute: false,
         }),
@@ -204,15 +170,20 @@ export function uploadImageToDropbox_(
     });
 
     const statusCode = response.getResponseCode();
-    if (isHttpSuccess_(statusCode)) {
-      Logger.log(`${overwrite ? 'OVERWROTE IN DROPBOX' : 'UPLOADED TO DROPBOX'}: ${dropboxPath}`);
+    if (isHttpSuccess(statusCode)) {
+      const actionLabel = shouldOverwrite ? 'OVERWROTE IN DROPBOX' : 'UPLOADED TO DROPBOX';
+      Logger.log(`${actionLabel}: ${dropboxPath}`);
       return;
     }
 
-    if (statusCode === HTTP_STATUS_UNAUTHORIZED && attempt === 0) {
+    if (statusCode === HTTP_STATUS_UNAUTHORIZED && !isRetry) {
       continue;
     }
 
-    throw new Error(`Dropbox upload failed for ${dropboxPath}: HTTP ${statusCode} - ${response.getContentText()}`);
+    throw new Error(
+      `Dropbox upload failed for ${dropboxPath}: HTTP ${statusCode} - ${response.getContentText()}`
+    );
   }
 }
+
+export { buildProductImageFileName };
