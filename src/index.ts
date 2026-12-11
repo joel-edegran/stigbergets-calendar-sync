@@ -6,6 +6,9 @@ import {
   getImageImportEntities_,
   getNotificationEmail_,
   getWatchedEntities_,
+  isEntityEnabled_,
+  shouldSaveImage_,
+  shouldSyncCalendar_,
   validateConfig_,
 } from './config';
 import {
@@ -214,12 +217,20 @@ function testImportFull(): void {
   runFullForEntities_(getWatchedEntities_(), { dryRun: true });
 }
 
+const requiresDropboxForWatchedEntities_ = (entities: WatchedEntityConfig[], dryRun: boolean): boolean => {
+  if (dryRun) return false;
+  if (!CONFIG.ENABLE_DROPBOX_UPLOAD) return false;
+  return entities.some(shouldSaveImage_);
+};
+
 const runImageImportForEntities_ = (
   entities: WatchedEntityConfig[],
   uploadOptions: DropboxUploadOptions
 ): void => {
+  const activeEntities = entities.filter(isEntityEnabled_);
+
   validateConfig_({
-    requireDropbox: CONFIG.ENABLE_DROPBOX_UPLOAD,
+    requireDropbox: CONFIG.ENABLE_DROPBOX_UPLOAD && activeEntities.length > 0,
     requireEmail: false,
   });
 
@@ -228,12 +239,12 @@ const runImageImportForEntities_ = (
     return;
   }
 
-  if (!entities.length) {
+  if (!activeEntities.length) {
     Logger.log('No enabled entities in IMAGE_IMPORT_ENTITIES.');
     return;
   }
 
-  for (const entity of entities) {
+  for (const entity of activeEntities) {
     const displayName = getEntityDisplayName_(entity);
     Logger.log(CONFIG.LOG_SEPARATOR);
     Logger.log(`${displayName.toUpperCase()} – IMAGE IMPORT (overwrite: ${Boolean(uploadOptions.overwrite)})`);
@@ -255,7 +266,11 @@ const runImageImportForEntities_ = (
 
       const productName = getProductName_(product);
       const launchDate = getLaunchDate_(product);
-      syncProductImage_(product, entity, productNumber, productName, launchDate, false, uploadOptions);
+      syncProductImage_(product, entity, productNumber, productName, launchDate, {
+        dryRun: false,
+        uploadOptions,
+        requireSaveImageFlag: false,
+      });
     }
   }
 };
@@ -266,7 +281,7 @@ const runDailyForEntities_ = (
   emailSubject?: string
 ): void => {
   validateConfig_({
-    requireDropbox: !options.dryRun && CONFIG.ENABLE_DROPBOX_UPLOAD,
+    requireDropbox: requiresDropboxForWatchedEntities_(entities, options.dryRun),
     requireEmail: !options.dryRun && CONFIG.ENABLE_EMAIL_NOTIFICATIONS,
   });
 
@@ -275,7 +290,8 @@ const runDailyForEntities_ = (
     return;
   }
 
-  const calendar = options.dryRun ? null : getCalendar_();
+  const hasCalendarEntities = entities.some(shouldSyncCalendar_);
+  const calendar = !options.dryRun && hasCalendarEntities ? getCalendar_() : null;
   const minDate = getMinLookbackDate_();
 
   Logger.log(`API filter: launch date from ${formatDate_(minDate)} onwards. Dry-run: ${options.dryRun}`);
@@ -299,7 +315,7 @@ const runFullForEntities_ = (
   emailSubject?: string
 ): void => {
   validateConfig_({
-    requireDropbox: !options.dryRun && CONFIG.ENABLE_DROPBOX_UPLOAD,
+    requireDropbox: requiresDropboxForWatchedEntities_(entities, options.dryRun),
     requireEmail: !options.dryRun && CONFIG.ENABLE_EMAIL_NOTIFICATIONS,
   });
 
@@ -308,7 +324,8 @@ const runFullForEntities_ = (
     return;
   }
 
-  const calendar = options.dryRun ? null : getCalendar_();
+  const hasCalendarEntities = entities.some(shouldSyncCalendar_);
+  const calendar = !options.dryRun && hasCalendarEntities ? getCalendar_() : null;
   Logger.log(`Dry-run: ${options.dryRun}`);
 
   const allCreated: CreatedProductSummary[] = [];
@@ -399,16 +416,25 @@ const isOnOrAfterDate_ = (date: Date | null, minDate: Date): boolean => {
   return date.getTime() >= minDate.getTime();
 };
 
+interface SyncProductImageOptions {
+  dryRun: boolean;
+  uploadOptions?: DropboxUploadOptions;
+  requireSaveImageFlag?: boolean;
+}
+
 const syncProductImage_ = (
   product: SystembolagetProduct,
   entity: WatchedEntityConfig,
   productNumber: string,
   productName: string,
   launchDate: Date | null,
-  dryRun: boolean,
-  uploadOptions?: DropboxUploadOptions
+  options: SyncProductImageOptions
 ): void => {
   if (!CONFIG.ENABLE_DROPBOX_UPLOAD) return;
+
+  const requireSaveImageFlag = options.requireSaveImageFlag ?? true;
+  if (requireSaveImageFlag && !shouldSaveImage_(entity)) return;
+  if (!requireSaveImageFlag && !isEntityEnabled_(entity)) return;
 
   const imageUrl = getProductImageUrl_(product);
   if (!imageUrl) {
@@ -425,16 +451,63 @@ const syncProductImage_ = (
     getProductImageExtension_(product)
   );
 
-  if (dryRun) {
+  if (options.dryRun) {
     Logger.log(`[DRY-RUN] WOULD UPLOAD IMAGE: ${entity.folderName}/${fileName} (${imageUrl})`);
     return;
   }
 
   try {
-    uploadImageToDropbox_(imageUrl, fileName, entity.folderName, launchDate, uploadOptions);
+    uploadImageToDropbox_(imageUrl, fileName, entity.folderName, launchDate, options.uploadOptions);
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
     Logger.log(`DROPBOX UPLOAD ERROR (${productNumber} – ${productName}): ${errorMessage}`);
+  }
+};
+
+const processEntityProduct_ = (
+  calendar: GoogleAppsScript.Calendar.Calendar | null,
+  entity: WatchedEntityConfig,
+  product: SystembolagetProduct,
+  launchDate: Date,
+  options: ImportOptions,
+  counters: { created: number; existing: number },
+  createdProducts: CreatedProductSummary[]
+): void => {
+  const displayName = getEntityDisplayName_(entity);
+  const productNumber = getProductNumber_(product);
+  const productName = getProductName_(product);
+  const syncCalendar = shouldSyncCalendar_(entity);
+  const saveImage = shouldSaveImage_(entity);
+
+  if (!syncCalendar && !saveImage) {
+    return;
+  }
+
+  if (syncCalendar) {
+    const marker = createMarker_(productNumber, launchDate);
+    if (CONFIG.SKIP_EXISTING_EVENTS && eventExists_(calendar, launchDate, marker)) {
+      Logger.log(`ALREADY EXISTS: ${productNumber} – ${productName}`);
+      counters.existing++;
+      return;
+    }
+
+    createCalendarEvent_(calendar, product, launchDate, entity, options.dryRun);
+    counters.created++;
+    createdProducts.push({
+      entityLabel: displayName,
+      entityFolder: entity.folderName,
+      emoji: getBeverageEmoji_(product),
+      name: productName,
+      productNumber,
+      launchDate,
+    });
+  }
+
+  if (saveImage) {
+    syncProductImage_(product, entity, productNumber, productName, launchDate, {
+      dryRun: options.dryRun,
+      requireSaveImageFlag: true,
+    });
   }
 };
 
@@ -450,7 +523,9 @@ const runDailyImportForEntity_ = (
   Logger.log(CONFIG.LOG_SEPARATOR);
   Logger.log(`${displayName.toUpperCase()} – DAILY IMPORT`);
   Logger.log(CONFIG.LOG_SEPARATOR);
-  Logger.log(`Search query: "${entity.searchQuery}" | Folder: ${entity.folderName} | Dry-run: ${options.dryRun}`);
+  Logger.log(
+    `Search query: "${entity.searchQuery}" | Folder: ${entity.folderName} | Calendar: ${shouldSyncCalendar_(entity)} | SaveImage: ${shouldSaveImage_(entity)} | Dry-run: ${options.dryRun}`
+  );
 
   const allProducts = fetchAllProducts_(entity.searchQuery);
   const recentEntityProducts = allProducts.filter(
@@ -460,8 +535,7 @@ const runDailyImportForEntity_ = (
   Logger.log(`${displayName} products: ${recentEntityProducts.length}`);
   sortProductsByLaunchDate_(recentEntityProducts);
 
-  let created = 0;
-  let existing = 0;
+  const counters = { created: 0, existing: 0 };
   let missingNumber = 0;
   const createdProducts: CreatedProductSummary[] = [];
 
@@ -476,26 +550,7 @@ const runDailyImportForEntity_ = (
       continue;
     }
 
-    const marker = createMarker_(productNumber, launchDate);
-    if (CONFIG.SKIP_EXISTING_EVENTS && eventExists_(calendar, launchDate, marker)) {
-      Logger.log(`ALREADY EXISTS: ${productNumber} – ${getProductName_(product)}`);
-      existing++;
-      continue;
-    }
-
-    const productName = getProductName_(product);
-    createCalendarEvent_(calendar, product, launchDate, entity, options.dryRun);
-    syncProductImage_(product, entity, productNumber, productName, launchDate, options.dryRun);
-    created++;
-
-    createdProducts.push({
-      entityLabel: displayName,
-      entityFolder: entity.folderName,
-      emoji: getBeverageEmoji_(product),
-      name: productName,
-      productNumber,
-      launchDate,
-    });
+    processEntityProduct_(calendar, entity, product, launchDate, options, counters, createdProducts);
   }
 
   logDailySummary_(
@@ -503,14 +558,14 @@ const runDailyImportForEntity_ = (
     minDateString,
     allProducts.length,
     recentEntityProducts.length,
-    created,
-    existing,
+    counters.created,
+    counters.existing,
     missingNumber
   );
 
   return {
     createdProducts,
-    existingCount: existing,
+    existingCount: counters.existing,
   };
 };
 
@@ -524,7 +579,9 @@ const runFullImportForEntity_ = (
   Logger.log(CONFIG.LOG_SEPARATOR);
   Logger.log(`${displayName.toUpperCase()} – FULL IMPORT`);
   Logger.log(CONFIG.LOG_SEPARATOR);
-  Logger.log(`Search query: "${entity.searchQuery}" | Folder: ${entity.folderName} | Dry-run: ${options.dryRun}`);
+  Logger.log(
+    `Search query: "${entity.searchQuery}" | Folder: ${entity.folderName} | Calendar: ${shouldSyncCalendar_(entity)} | SaveImage: ${shouldSaveImage_(entity)} | Dry-run: ${options.dryRun}`
+  );
   Logger.log('Fetching products from Systembolaget...');
 
   const products = fetchAllProducts_(entity.searchQuery);
@@ -535,8 +592,7 @@ const runFullImportForEntity_ = (
 
   sortProductsByLaunchDate_(matchedProducts);
 
-  let created = 0;
-  let existing = 0;
+  const counters = { created: 0, existing: 0 };
   let missingDate = 0;
   let missingNumber = 0;
   const createdProducts: CreatedProductSummary[] = [];
@@ -556,41 +612,22 @@ const runFullImportForEntity_ = (
       continue;
     }
 
-    const marker = createMarker_(productNumber, launchDate);
-    if (CONFIG.SKIP_EXISTING_EVENTS && eventExists_(calendar, launchDate, marker)) {
-      Logger.log(`ALREADY EXISTS: ${productNumber} – ${getProductName_(product)}`);
-      existing++;
-      continue;
-    }
-
-    const productName = getProductName_(product);
-    createCalendarEvent_(calendar, product, launchDate, entity, options.dryRun);
-    syncProductImage_(product, entity, productNumber, productName, launchDate, options.dryRun);
-    created++;
-
-    createdProducts.push({
-      entityLabel: displayName,
-      entityFolder: entity.folderName,
-      emoji: getBeverageEmoji_(product),
-      name: productName,
-      productNumber,
-      launchDate,
-    });
+    processEntityProduct_(calendar, entity, product, launchDate, options, counters, createdProducts);
   }
 
   logSummary_(
     `${displayName.toUpperCase()} – FULL IMPORT COMPLETED`,
     products.length,
     matchedProducts.length,
-    created,
-    existing,
+    counters.created,
+    counters.existing,
     missingDate,
     missingNumber
   );
 
   return {
     createdProducts,
-    existingCount: existing,
+    existingCount: counters.existing,
   };
 };
 

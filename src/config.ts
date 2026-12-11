@@ -3,6 +3,8 @@ export interface WatchedEntityConfig {
   searchQuery: string;
   folderName: string;
   enabled: boolean;
+  calendarSync?: boolean;
+  saveImage?: boolean;
   displayName?: string;
   eventPrefix?: string;
 }
@@ -12,8 +14,9 @@ export const WATCHED_ENTITIES: WatchedEntityConfig[] = [
     id: 'stigbergets',
     searchQuery: 'stigberget',
     folderName: 'Stigbergets',
-    displayName: 'Stigbergets',
     enabled: true,
+    calendarSync: true,
+    saveImage: true,
   },
   {
     id: 'ardbeg',
@@ -21,6 +24,8 @@ export const WATCHED_ENTITIES: WatchedEntityConfig[] = [
     folderName: 'Ardbeg',
     displayName: 'Ardbeg',
     enabled: true,
+    calendarSync: true,
+    saveImage: true,
   },
   {
     id: 'big-peat',
@@ -28,6 +33,8 @@ export const WATCHED_ENTITIES: WatchedEntityConfig[] = [
     folderName: 'Big Peat',
     displayName: 'Big Peat',
     enabled: true,
+    calendarSync: true,
+    saveImage: true,
   },
 ];
 
@@ -37,20 +44,6 @@ export const IMAGE_IMPORT_ENTITIES: WatchedEntityConfig[] = [
     searchQuery: 'stigberget',
     folderName: 'Stigbergets',
     enabled: true,
-  },
-  {
-    id: 'ardbeg',
-    searchQuery: 'ardbeg',
-    folderName: 'Ardbeg',
-    displayName: 'Ardbeg',
-    enabled: false,
-  },
-  {
-    id: 'big-peat',
-    searchQuery: 'big peat',
-    folderName: 'Big Peat',
-    displayName: 'Big Peat',
-    enabled: false,
   },
 ];
 
@@ -105,10 +98,10 @@ function getRequiredDropboxOAuthConfig_(): {
   appKey: string;
   appSecret: string;
 } {
-  const props = getScriptProperties_();
-  const refreshToken = (props.getProperty('DROPBOX_REFRESH_TOKEN') || '').trim();
-  const appKey = (props.getProperty('DROPBOX_APP_KEY') || '').trim();
-  const appSecret = (props.getProperty('DROPBOX_APP_SECRET') || '').trim();
+  const properties = getScriptProperties_();
+  const refreshToken = (properties.getProperty('DROPBOX_REFRESH_TOKEN') || '').trim();
+  const appKey = (properties.getProperty('DROPBOX_APP_KEY') || '').trim();
+  const appSecret = (properties.getProperty('DROPBOX_APP_SECRET') || '').trim();
 
   if (!refreshToken || !appKey || !appSecret) {
     throw new Error(
@@ -133,10 +126,10 @@ function requestRefreshedDropboxToken_(): { accessToken: string; expiresInSecond
     },
   });
 
-  const code = response.getResponseCode();
+  const statusCode = response.getResponseCode();
   const bodyText = response.getContentText();
-  if (code < 200 || code >= 300) {
-    throw new Error(`Dropbox token refresh failed with HTTP ${code}: ${bodyText}`);
+  if (statusCode < 200 || statusCode >= 300) {
+    throw new Error(`Dropbox token refresh failed with HTTP ${statusCode}: ${bodyText}`);
   }
 
   const parsed = JSON.parse(bodyText);
@@ -146,9 +139,10 @@ function requestRefreshedDropboxToken_(): { accessToken: string; expiresInSecond
   }
 
   const rawExpiresIn = Number(parsed.expires_in);
-  const expiresInSeconds = Number.isFinite(rawExpiresIn) && rawExpiresIn > 0
-    ? rawExpiresIn
-    : CONFIG.DROPBOX_TOKEN_CACHE_SECONDS;
+  const expiresInSeconds =
+    Number.isFinite(rawExpiresIn) && rawExpiresIn > 0
+      ? rawExpiresIn
+      : CONFIG.DROPBOX_TOKEN_CACHE_SECONDS;
 
   return { accessToken, expiresInSeconds };
 }
@@ -185,12 +179,24 @@ export function getNotificationEmail_(): string {
   return email.trim();
 }
 
+export function isEntityEnabled_(entity: WatchedEntityConfig): boolean {
+  return entity.enabled === true;
+}
+
+export function shouldSyncCalendar_(entity: WatchedEntityConfig): boolean {
+  return isEntityEnabled_(entity) && entity.calendarSync === true;
+}
+
+export function shouldSaveImage_(entity: WatchedEntityConfig): boolean {
+  return isEntityEnabled_(entity) && entity.saveImage === true;
+}
+
 export function getWatchedEntities_(): WatchedEntityConfig[] {
-  return CONFIG.WATCHED_ENTITIES.filter((entity) => entity.enabled === true);
+  return CONFIG.WATCHED_ENTITIES.filter(isEntityEnabled_);
 }
 
 export function getImageImportEntities_(): WatchedEntityConfig[] {
-  return CONFIG.IMAGE_IMPORT_ENTITIES.filter((entity) => entity.enabled === true);
+  return CONFIG.IMAGE_IMPORT_ENTITIES.filter(isEntityEnabled_);
 }
 
 export function getEntityDisplayName_(entity: WatchedEntityConfig): string {
@@ -214,6 +220,8 @@ export function buildTestEntity_(searchQuery: string): WatchedEntityConfig {
       ...matchedEntity,
       searchQuery: trimmed,
       enabled: true,
+      calendarSync: matchedEntity.calendarSync ?? true,
+      saveImage: matchedEntity.saveImage ?? true,
     };
   }
 
@@ -228,6 +236,8 @@ export function buildTestEntity_(searchQuery: string): WatchedEntityConfig {
     folderName: normalizedLabel,
     displayName: normalizedLabel,
     enabled: true,
+    calendarSync: true,
+    saveImage: true,
   };
 }
 
