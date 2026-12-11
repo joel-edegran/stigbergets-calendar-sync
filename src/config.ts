@@ -12,29 +12,58 @@ export const WATCHED_ENTITIES: WatchedEntityConfig[] = [
     id: 'stigbergets',
     searchQuery: 'stigberget',
     folderName: 'Stigbergets',
+    displayName: 'Stigbergets',
     enabled: true,
   },
   {
-		id: "ardbeg",
-		searchQuery: "ardbeg",
-		folderName: "Ardbeg",
-		displayName: "Ardbeg",
+    id: 'ardbeg',
+    searchQuery: 'ardbeg',
+    folderName: 'Ardbeg',
+    displayName: 'Ardbeg',
     enabled: true,
-	},
-	{
-		id: "big-peat",
-		searchQuery: "big peat",
-		folderName: "Big Peat",
-		displayName: "Big Peat",
+  },
+  {
+    id: 'big-peat',
+    searchQuery: 'big peat',
+    folderName: 'Big Peat',
+    displayName: 'Big Peat',
     enabled: true,
-	}
+  },
+];
+
+export const IMAGE_IMPORT_ENTITIES: WatchedEntityConfig[] = [
+  {
+    id: 'stigbergets',
+    searchQuery: 'stigberget',
+    folderName: 'Stigbergets',
+    enabled: true,
+  },
+  {
+    id: 'ardbeg',
+    searchQuery: 'ardbeg',
+    folderName: 'Ardbeg',
+    displayName: 'Ardbeg',
+    enabled: false,
+  },
+  {
+    id: 'big-peat',
+    searchQuery: 'big peat',
+    folderName: 'Big Peat',
+    displayName: 'Big Peat',
+    enabled: false,
+  },
 ];
 
 export const TEST_SEARCH_QUERY = 'ardbeg';
 
 export const CONFIG = {
   API_URL: 'https://api-extern.systembolaget.se/sb-api-ecommerce/v1/productsearch/search',
+  DROPBOX_TOKEN_URL: 'https://api.dropboxapi.com/oauth2/token',
+  DROPBOX_TOKEN_CACHE_KEY: 'DROPBOX_CACHED_ACCESS_TOKEN',
+  DROPBOX_TOKEN_CACHE_SECONDS: 10800,
+  DROPBOX_TOKEN_REFRESH_BUFFER_SECONDS: 300,
   WATCHED_ENTITIES,
+  IMAGE_IMPORT_ENTITIES,
   TEST_SEARCH_QUERY,
   DROPBOX_FOLDER: '/Photos',
   PAGE_SIZE: 30,
@@ -71,10 +100,74 @@ export function getApiKey_(): string {
   return apiKey.trim();
 }
 
-export function getDropboxAccessToken_(): string {
-  const value = getScriptProperties_().getProperty('DROPBOX_ACCESS_TOKEN');
-  if (!value) throw new Error('Missing Script Property: DROPBOX_ACCESS_TOKEN');
-  return value.trim();
+function getRequiredDropboxOAuthConfig_(): {
+  refreshToken: string;
+  appKey: string;
+  appSecret: string;
+} {
+  const props = getScriptProperties_();
+  const refreshToken = (props.getProperty('DROPBOX_REFRESH_TOKEN') || '').trim();
+  const appKey = (props.getProperty('DROPBOX_APP_KEY') || '').trim();
+  const appSecret = (props.getProperty('DROPBOX_APP_SECRET') || '').trim();
+
+  if (!refreshToken || !appKey || !appSecret) {
+    throw new Error(
+      'Missing Dropbox OAuth Script Properties. Set DROPBOX_REFRESH_TOKEN, DROPBOX_APP_KEY, and DROPBOX_APP_SECRET.'
+    );
+  }
+
+  return { refreshToken, appKey, appSecret };
+}
+
+function requestRefreshedDropboxToken_(): { accessToken: string; expiresInSeconds: number } {
+  const { refreshToken, appKey, appSecret } = getRequiredDropboxOAuthConfig_();
+
+  const response = UrlFetchApp.fetch(CONFIG.DROPBOX_TOKEN_URL, {
+    method: 'post',
+    muteHttpExceptions: true,
+    payload: {
+      grant_type: 'refresh_token',
+      refresh_token: refreshToken,
+      client_id: appKey,
+      client_secret: appSecret,
+    },
+  });
+
+  const code = response.getResponseCode();
+  const bodyText = response.getContentText();
+  if (code < 200 || code >= 300) {
+    throw new Error(`Dropbox token refresh failed with HTTP ${code}: ${bodyText}`);
+  }
+
+  const parsed = JSON.parse(bodyText);
+  const accessToken = String(parsed.access_token || '').trim();
+  if (!accessToken) {
+    throw new Error('Dropbox token response did not include an access_token.');
+  }
+
+  const rawExpiresIn = Number(parsed.expires_in);
+  const expiresInSeconds = Number.isFinite(rawExpiresIn) && rawExpiresIn > 0
+    ? rawExpiresIn
+    : CONFIG.DROPBOX_TOKEN_CACHE_SECONDS;
+
+  return { accessToken, expiresInSeconds };
+}
+
+export function getDropboxAccessToken_(forceRefresh = false): string {
+  const cache = CacheService.getScriptCache();
+
+  if (!forceRefresh) {
+    const cachedToken = cache.get(CONFIG.DROPBOX_TOKEN_CACHE_KEY);
+    if (cachedToken) {
+      return cachedToken.trim();
+    }
+  }
+
+  const { accessToken, expiresInSeconds } = requestRefreshedDropboxToken_();
+  const ttlSeconds = Math.max(60, expiresInSeconds - CONFIG.DROPBOX_TOKEN_REFRESH_BUFFER_SECONDS);
+  cache.put(CONFIG.DROPBOX_TOKEN_CACHE_KEY, accessToken, Math.min(ttlSeconds, 21600));
+
+  return accessToken;
 }
 
 export function getDropboxFolder_(): string {
@@ -94,6 +187,10 @@ export function getNotificationEmail_(): string {
 
 export function getWatchedEntities_(): WatchedEntityConfig[] {
   return CONFIG.WATCHED_ENTITIES.filter((entity) => entity.enabled === true);
+}
+
+export function getImageImportEntities_(): WatchedEntityConfig[] {
+  return CONFIG.IMAGE_IMPORT_ENTITIES.filter((entity) => entity.enabled === true);
 }
 
 export function getEntityDisplayName_(entity: WatchedEntityConfig): string {
@@ -140,7 +237,7 @@ export function validateConfig_(options?: { requireDropbox?: boolean; requireEma
 
   const checkDropbox = options?.requireDropbox ?? CONFIG.ENABLE_DROPBOX_UPLOAD;
   if (checkDropbox) {
-    getDropboxAccessToken_();
+    getRequiredDropboxOAuthConfig_();
   }
 
   const checkEmail = options?.requireEmail ?? CONFIG.ENABLE_EMAIL_NOTIFICATIONS;

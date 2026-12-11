@@ -3,6 +3,7 @@ import {
   WatchedEntityConfig,
   buildTestEntity_,
   getEntityDisplayName_,
+  getImageImportEntities_,
   getNotificationEmail_,
   getWatchedEntities_,
   validateConfig_,
@@ -30,7 +31,7 @@ import {
   getCategory_,
   getEventTitle_,
 } from './calendar';
-import { buildProductImageFileName_, uploadImageToDropbox_ } from './dropbox';
+import { DropboxUploadOptions, buildProductImageFileName_, uploadImageToDropbox_ } from './dropbox';
 
 const CLEAR_START_YEAR = 2015;
 const CLEAR_END_OFFSET_YEARS = 1;
@@ -90,6 +91,14 @@ function importDaily(): void {
 
 function importFull(): void {
   runFullForEntities_(getWatchedEntities_(), { dryRun: false }, '📅 Release Calendar: Full Import Completed');
+}
+
+function importProductImagesAll(): void {
+  runImageImportForEntities_(getImageImportEntities_(), { overwrite: false, skipExisting: true });
+}
+
+function importProductImagesAllOverwrite(): void {
+  runImageImportForEntities_(getImageImportEntities_(), { overwrite: true, skipExisting: false });
 }
 
 function inspectApi(): void {
@@ -204,6 +213,52 @@ function testImportEntityFull(): void {
 function testImportFull(): void {
   runFullForEntities_(getWatchedEntities_(), { dryRun: true });
 }
+
+const runImageImportForEntities_ = (
+  entities: WatchedEntityConfig[],
+  uploadOptions: DropboxUploadOptions
+): void => {
+  validateConfig_({
+    requireDropbox: CONFIG.ENABLE_DROPBOX_UPLOAD,
+    requireEmail: false,
+  });
+
+  if (!CONFIG.ENABLE_DROPBOX_UPLOAD) {
+    Logger.log('Dropbox upload is disabled in CONFIG.ENABLE_DROPBOX_UPLOAD.');
+    return;
+  }
+
+  if (!entities.length) {
+    Logger.log('No enabled entities in IMAGE_IMPORT_ENTITIES.');
+    return;
+  }
+
+  for (const entity of entities) {
+    const displayName = getEntityDisplayName_(entity);
+    Logger.log(CONFIG.LOG_SEPARATOR);
+    Logger.log(`${displayName.toUpperCase()} – IMAGE IMPORT (overwrite: ${Boolean(uploadOptions.overwrite)})`);
+    Logger.log(CONFIG.LOG_SEPARATOR);
+    Logger.log(`Search query: "${entity.searchQuery}" | Folder: ${entity.folderName}`);
+
+    const products = fetchAllProducts_(entity.searchQuery);
+    const matchedProducts = products.filter((product) => matchesEntity_(product, entity));
+    sortProductsByLaunchDate_(matchedProducts);
+
+    Logger.log(`Matched products: ${matchedProducts.length}`);
+
+    for (const product of matchedProducts) {
+      const productNumber = getProductNumber_(product);
+      if (!productNumber) {
+        Logger.log(`MISSING PRODUCT NUMBER: ${getProductName_(product)}`);
+        continue;
+      }
+
+      const productName = getProductName_(product);
+      const launchDate = getLaunchDate_(product);
+      syncProductImage_(product, entity, productNumber, productName, launchDate, false, uploadOptions);
+    }
+  }
+};
 
 const runDailyForEntities_ = (
   entities: WatchedEntityConfig[],
@@ -349,8 +404,9 @@ const syncProductImage_ = (
   entity: WatchedEntityConfig,
   productNumber: string,
   productName: string,
-  launchDate: Date,
-  dryRun: boolean
+  launchDate: Date | null,
+  dryRun: boolean,
+  uploadOptions?: DropboxUploadOptions
 ): void => {
   if (!CONFIG.ENABLE_DROPBOX_UPLOAD) return;
 
@@ -375,7 +431,7 @@ const syncProductImage_ = (
   }
 
   try {
-    uploadImageToDropbox_(imageUrl, fileName, entity.folderName, launchDate);
+    uploadImageToDropbox_(imageUrl, fileName, entity.folderName, launchDate, uploadOptions);
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
     Logger.log(`DROPBOX UPLOAD ERROR (${productNumber} – ${productName}): ${errorMessage}`);
@@ -646,6 +702,8 @@ const logDailySummary_ = (
 (globalThis as any).clearCalendar = clearCalendar;
 (globalThis as any).importDaily = importDaily;
 (globalThis as any).importFull = importFull;
+(globalThis as any).importProductImagesAll = importProductImagesAll;
+(globalThis as any).importProductImagesAllOverwrite = importProductImagesAllOverwrite;
 (globalThis as any).inspectApi = inspectApi;
 (globalThis as any).testEntityFilter = testEntityFilter;
 (globalThis as any).testImport = testImport;
